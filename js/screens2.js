@@ -118,7 +118,8 @@
     const list = G.state.tx.filter((t) => t.accountId === id || t.toAccountId === id).sort((x, y) => y.date.localeCompare(x.date)).slice(0, 60);
     const s = G.sheet(`<div class="add-head"><button class="icon-btn" data-close>${G.icon('x')}</button><h3 class="sheet-title" style="margin:0">${G.esc(a.name)}</h3><button class="icon-btn" id="ed">${G.icon('edit')}</button></div>
       <div class="hero card slim" style="--brand:${a.color}"><div class="hero-top"><span>Saldo hoje</span>${a.type === 'credit' ? '' : `<span class="pill">${G.isInvest(a) ? 'investimento · fora do disponível' : 'dia a dia'}</span>`}</div><div class="hero-value">${G.money(G.accountBalance(id, G.today()))}</div>
-      <div class="hero-sub">Saldo inicial ${G.money(a.initial || 0)} · <a href="#" id="adj">corrigir saldo</a></div></div>
+      <div class="hero-sub">Saldo inicial ${G.money(a.initial || 0)}</div>
+      <button class="btn sm hero-btn" id="adj">${G.icon('edit', 16)} Corrigir saldo</button></div>
       <div class="sec-label">Movimentações recentes</div><div class="flush-list card flush">${list.map(G.txRow).join('') || '<div class="empty small">Sem movimentações.</div>'}</div>`, { wide: true });
     s.el.querySelector('#ed').onclick = () => { s.close(); G.editAccount(a); };
     s.el.querySelector('#adj').onclick = (e) => { e.preventDefault(); s.close(); G.adjustBalance(a); };
