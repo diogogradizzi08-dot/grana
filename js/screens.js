@@ -26,9 +26,9 @@
         <div class="topbar-act"><button class="icon-btn" id="eye" title="Esconder valores">${G.icon(G.state.settings.hideValues ? 'eyeOff' : 'eye')}</button></div></header>
       <div class="home-grid">
         <section class="hero card">
-          <div class="hero-top"><span>Saldo nas contas</span>${G.icon('wallet', 18)}</div>
+          <div class="hero-top"><span>Disponível para despesas</span>${G.icon('wallet', 18)}</div>
           <div class="hero-value">${G.money(balance)}</div>
-          <div class="hero-sub">${fc.items.length ? `Daqui a ${fdays} dias: <b>${G.money(fc.end)}</b>` : 'Inclui contas e dinheiro, sem o cartão de crédito'}</div>
+          <div class="hero-sub">${fc.items.length ? `Daqui a ${fdays} dias: <b>${G.money(fc.end)}</b>` : 'Contas do dia a dia e dinheiro — sem cartão e sem investimentos'}</div>
           ${cards.length && toPay ? `<div class="hero-cards">${G.icon('card', 14)}<span>Cartões a pagar <b>${G.money(toPay)}</b></span><span>livre de verdade <b>${G.money(balance - toPay)}</b></span></div>` : ''}
           <div class="hero-split">
             <div><small>${G.icon('arrowUp', 14)} Receitas em ${G.monthName(key, false)}</small><b>${G.money(tot.income)}</b></div>
@@ -45,7 +45,11 @@
           <button data-q="transfer"><span class="q-ic tr">${G.icon('swap')}</span>Transferir</button>
         </section>
 
+        ${G.coverageCard(fc)}
+
         ${G.forecastCard(fc)}
+
+        ${G.patrimonyCard()}
 
         ${leaks.length ? `<section class="card alerts">
           <div class="card-head"><h2>${G.icon('drop', 18)} Atenção ao seu dinheiro</h2><a href="#insights" class="link">Ver análise</a></div>
@@ -82,6 +86,7 @@
     root.querySelector('#eye').onclick = () => { G.state.settings.hideValues = !G.state.settings.hideValues; G.save(); G.render(); };
     G.$$('[data-q]', root).forEach((b) => (b.onclick = () => (b.dataset.q === 'scan' ? G.openScan() : G.openAdd({ type: b.dataset.q }))));
     G.bindForecast(root, fc);
+    G.$$('.pat-row', root).forEach((b) => (b.onclick = () => G.accountDetail(b.dataset.acc)));
     G.$$('[data-leak]', root).forEach((b) => (b.onclick = () => G.openLeak(leaks[b.dataset.leak], key)));
     G.$$('[data-act^="cat:"]', root).forEach((b) => (b.onclick = () => G.openList({ categoryId: b.dataset.act.slice(4) }, key)));
     G.$$('[data-card]', root).forEach((b) => (b.onclick = () => G.openInvoice(b.dataset.card, G.focusInvoiceKey(G.acc(b.dataset.card)))));
@@ -125,6 +130,37 @@
       : `<div class="empty small">${G.icon('calendar', 28)}<p>Nada previsto. Cadastre contas fixas, lance boletos com vencimento ou marque despesas como "a pagar" para ver o seu fluxo de caixa.</p></div>`}
     </section>`;
   };
+  // "Dá para pagar?": o disponível de hoje contra tudo o que vence no período
+  G.coverageCard = (fc) => {
+    if (!fc.expense) return '';
+    const after = fc.start - fc.expense, withIn = after + fc.income, inv = G.investedBalance();
+    const short = after < 0;
+    return `<section class="card coverage ${short ? 'short' : ''}">
+      <div class="card-head"><h2>${G.icon('check', 18)} Dá para pagar?</h2><span class="muted small">próximos ${fc.days} dias</span></div>
+      <div class="cov-eq">
+        <div><span>Disponível hoje</span><b>${G.money(fc.start)}</b></div>
+        <div><span>A pagar no período</span><b class="neg">−${G.money(fc.expense, { abs: true })}</b></div>
+        <div class="cov-res"><span>Depois de pagar</span><b class="${short ? 'neg' : 'pos'}">${G.money(after)}</b></div>
+      </div>
+      ${short ? `<div class="warn-box cov-alert">${G.icon('alert', 18)}<span>Faltam <b>${G.money(-after, { abs: true })}</b> para quitar tudo só com o dinheiro do dia a dia.${fc.income ? ` Contando as receitas previstas (+${G.money(fc.income, { abs: true })}), ${withIn < 0 ? `ainda faltam <b>${G.money(-withIn, { abs: true })}</b>` : `sobram <b>${G.money(withIn)}</b>`}.` : ''}${inv > 0 ? ` Seus investimentos (${G.money(inv)}) não entram nessa conta — se precisar usar, faça um resgate.` : ''}</span></div>`
+        : `<p class="muted small cov-note">${fc.income ? `Com as receitas previstas (+${G.money(fc.income, { abs: true })}) você fecha o período com ${G.money(withIn)}.` : 'Dá para quitar tudo com o dinheiro do dia a dia.'}${inv > 0 ? ' Investimentos não entram nessa conta.' : ''}</p>`}
+    </section>`;
+  };
+
+  // patrimônio: o investido em destaque, o total como informação secundária
+  G.patrimonyCard = () => {
+    const inv = G.investAccounts();
+    if (!inv.length) return '';
+    const total = G.investedBalance(), liquid = G.liquidBalance();
+    return `<section class="card patrimony">
+      <div class="card-head"><h2>${G.icon('trend', 18)} Patrimônio investido</h2><a href="#accounts" class="link">Contas</a></div>
+      <div class="pat-total">${G.money(total)}</div>
+      <div class="pat-list">${inv.map((a) => { const b = G.accountBalance(a.id, G.today()); return `<button class="pat-row" data-acc="${a.id}">${G.accBadge(a, 30)}<span>${G.esc(a.name)}</span><b>${G.money(b)}</b>
+        <i style="width:${total > 0 ? Math.max(2, (Math.max(0, b) / total) * 100) : 0}%;--c:${a.color}"></i></button>`; }).join('')}</div>
+      <div class="pat-net"><span>Patrimônio total <small>(disponível + investido)</small></span><b>${G.money(liquid + total)}</b></div>
+    </section>`;
+  };
+
   G.bindForecast = (root, fc, sheet = null) => {
     G.$$('[data-fd]', root).forEach((b) => (b.onclick = () => {
       G.state.settings.forecastDays = Number(b.dataset.fd); G.save();

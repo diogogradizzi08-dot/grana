@@ -60,8 +60,9 @@
     let badge, title, sub, cls;
     if (t.type === 'transfer') {
       badge = `<span class="cat-badge" style="--c:var(--transfer);width:40px;height:40px">${G.icon('swap', 20)}</span>`;
-      title = t.desc || 'Transferência';
-      sub = `${G.esc(G.acc(t.accountId).name)} → ${G.esc(G.acc(t.toAccountId).name)}`;
+      const tk = G.transferKind(t);
+      title = t.desc || (tk === 'aporte' ? 'Aporte' : tk === 'resgate' ? 'Resgate' : 'Transferência');
+      sub = (tk && t.desc ? (tk === 'aporte' ? 'Aporte · ' : 'Resgate · ') : '') + `${G.esc(G.acc(t.accountId).name)} → ${G.esc(G.acc(t.toAccountId).name)}`;
       cls = 'transfer';
     } else {
       const c = t.splits && t.splits.length > 1 ? { icon: '🧾', color: '#64748B', name: `Dividido em ${t.splits.length} categorias` } : G.cat(t.categoryId);
@@ -195,8 +196,8 @@
     return el;
   };
 
-  G.accountChips = (selected, onPick, { exclude = null, types = null } = {}) => {
-    const accs = G.activeAccounts().filter((a) => a.id !== exclude && (!types || types.includes(a.type)));
+  G.accountChips = (selected, onPick, { exclude = null, types = null, only = null } = {}) => {
+    const accs = G.activeAccounts().filter((a) => a.id !== exclude && (!types || types.includes(a.type)) && (!only || only.includes(a.id)));
     const el = G.h(`<div class="chips">${accs.map((a) => `<button class="chip ${a.id === selected ? 'on' : ''}" data-id="${a.id}" style="--c:${a.color}">
       ${G.icon((G.ACCOUNT_TYPES[a.type] || {}).icon || 'wallet', 16)}${G.esc(a.name)}</button>`).join('')}</div>`);
     G.$$('.chip', el).forEach((b) => (b.onclick = () => { G.$$('.chip', el).forEach((x) => x.classList.remove('on')); b.classList.add('on'); onPick(b.dataset.id); }));

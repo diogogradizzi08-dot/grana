@@ -27,16 +27,24 @@
   // ======================= CONTAS =======================
   G.screens.accounts = (root) => {
     const accs = G.activeAccounts();
-    const normal = accs.filter((a) => a.type !== 'credit'), cards = accs.filter((a) => a.type === 'credit');
+    const normal = accs.filter(G.isLiquid), invest = accs.filter(G.isInvest), cards = accs.filter((a) => a.type === 'credit');
+    const accCard = (a) => { const b = G.accountBalance(a.id, G.today()); return `<button class="acc-card card" data-acc="${a.id}" style="--c:${a.color}">
+        ${G.accBadge(a, 40)}<span class="acc-name">${G.esc(a.name)}<small>${G.ACCOUNT_TYPES[a.type].label}</small></span><b class="${b < 0 ? 'neg' : ''}">${G.money(b)}</b></button>`; };
+    const liquid = G.liquidBalance(), invested = G.investedBalance();
+    const toReview = G.purposeSuggestions().length;
     root.innerHTML = `<header class="topbar"><a href="#more" class="icon-btn">${G.icon('left')}</a><h1>Contas e cartões</h1><button class="btn sm primary" id="newAcc">${G.icon('plus', 16)} Nova</button></header>
-      <div class="hero card slim"><div class="hero-top"><span>Total disponível</span></div><div class="hero-value">${G.money(G.totalBalance())}</div>
-        ${cards.length ? `<div class="hero-cards">${G.icon('card', 14)}<span>Cartões a pagar <b>${G.money(G.cardsToPay())}</b></span><span>livre de verdade <b>${G.money(G.totalBalance() - G.cardsToPay())}</b></span></div>` : ''}</div>
-      <div class="sec-label row-label"><span>Contas</span>${accs.length > 1 ? `<button class="link" id="reorder">${G.icon('swap', 14)} Organizar ordem</button>` : ''}</div>
-      <div class="acc-grid">${normal.map((a) => { const b = G.accountBalance(a.id, G.today()); return `<button class="acc-card card" data-acc="${a.id}" style="--c:${a.color}">
-        ${G.accBadge(a, 40)}<span class="acc-name">${G.esc(a.name)}<small>${G.ACCOUNT_TYPES[a.type].label}</small></span><b class="${b < 0 ? 'neg' : ''}">${G.money(b)}</b></button>`; }).join('') || '<p class="muted">Nenhuma conta.</p>'}</div>
+      <div class="hero card slim"><div class="hero-top"><span>Disponível para despesas</span></div><div class="hero-value">${G.money(liquid)}</div>
+        ${cards.length ? `<div class="hero-cards">${G.icon('card', 14)}<span>Cartões a pagar <b>${G.money(G.cardsToPay())}</b></span><span>livre de verdade <b>${G.money(liquid - G.cardsToPay())}</b></span></div>` : ''}
+        ${invest.length ? `<div class="hero-cards">${G.icon('trend', 14)}<span>Investido <b>${G.money(invested)}</b></span><span>patrimônio total <b>${G.money(liquid + invested)}</b></span></div>` : ''}</div>
+      ${toReview ? `<button class="info-box review-box" id="review">${G.icon('piggy', 18)}<span><b>${toReview === 1 ? '1 conta parece' : toReview + ' contas parecem'} ser de investimento ou reserva.</b> Confirme para ela${toReview === 1 ? '' : 's'} sair do saldo disponível.</span>${G.icon('right', 16)}</button>` : ''}
+      <div class="sec-label row-label"><span>Dia a dia</span>${accs.length > 1 ? `<button class="link" id="reorder">${G.icon('swap', 14)} Organizar ordem</button>` : ''}</div>
+      <div class="acc-grid">${normal.map(accCard).join('') || '<p class="muted">Nenhuma conta do dia a dia.</p>'}</div>
+      ${invest.length ? `<div class="sec-label">Investimentos e reserva</div><div class="acc-grid">${invest.map(accCard).join('')}</div>` : ''}
       <div class="sec-label">Cartões de crédito</div>
       <div class="acc-grid">${cards.map((a) => G.cardVisual(a)).join('') || `<button class="card add-card" id="newCard">${G.icon('plus', 22)} Adicionar cartão de crédito</button>`}</div>
-      <p class="hint">${G.icon('info', 14)} Cada compra no cartão fica gravada na fatura escolhida ao lançar. Pagar a fatura é uma transferência da conta para o cartão — não conta como gasto de novo.</p>`;
+      <p class="hint">${G.icon('info', 14)} Cada compra no cartão fica gravada na fatura escolhida ao lançar. Pagar a fatura é uma transferência da conta para o cartão — não conta como gasto de novo.</p>
+      <p class="hint">${G.icon('info', 14)} Contas de investimento e reserva ficam fora do saldo disponível e da previsão. Passar dinheiro para elas é um <b>aporte</b>, e tirar é um <b>resgate</b>: são transferências, não contam como despesa nem receita.</p>`;
+    const rv = root.querySelector('#review'); if (rv) rv.onclick = () => G.reviewPurposes();
     root.querySelector('#newAcc').onclick = () => G.editAccount(null);
     const ro = root.querySelector('#reorder'); if (ro) ro.onclick = () => G.openReorder();
     const nc = root.querySelector('#newCard'); if (nc) nc.onclick = () => G.editAccount(null, 'credit');
@@ -50,7 +58,8 @@
       <p class="muted">Use as setas para subir ou descer. Essa ordem vale no app inteiro — inclusive nas opções de "Pago com".</p><div id="ro"></div>
       <div class="row-btns"><button class="btn primary" data-close>Pronto</button></div>`, { wide: true });
     const box = s.el.querySelector('#ro');
-    const groups = [['Contas', (a) => a.type !== 'credit'], ['Cartões de crédito', (a) => a.type === 'credit']];
+    const groupOf = (a) => (a.type === 'credit' ? 2 : G.isInvest(a) ? 1 : 0);
+    const groups = [['Dia a dia', (a) => groupOf(a) === 0], ['Investimentos e reserva', (a) => groupOf(a) === 1], ['Cartões de crédito', (a) => groupOf(a) === 2]];
     const paint = () => {
       box.innerHTML = groups.map(([label, ok]) => {
         const list = G.activeAccounts().filter(ok);
@@ -61,9 +70,9 @@
           <button class="icon-btn" data-mv="1" data-id="${a.id}" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Descer">${G.icon('down', 20)}</button></div>`).join('')}</div>`;
       }).join('');
       G.$$('[data-mv]', box).forEach((b) => (b.onclick = () => {
-        const arr = G.state.accounts, a = arr.find((x) => x.id === b.dataset.id), credit = a.type === 'credit';
-        // troca com a vizinha do MESMO grupo (contas com contas, cartões com cartões), pulando as arquivadas
-        const peers = arr.filter((x) => !x.archived && (x.type === 'credit') === credit);
+        const arr = G.state.accounts, a = arr.find((x) => x.id === b.dataset.id), g = groupOf(a);
+        // troca com a vizinha do MESMO grupo (dia a dia, investimentos, cartões), pulando as arquivadas
+        const peers = arr.filter((x) => !x.archived && groupOf(x) === g);
         const j = peers.indexOf(a) + Number(b.dataset.mv), other = peers[j];
         if (!other) return;
         const ia = arr.indexOf(a), io = arr.indexOf(other);
@@ -77,11 +86,38 @@
     paint();
   };
 
+  // contas antigas que parecem investimento (pelo tipo ou nome) e ainda não tiveram a finalidade escolhida
+  G.purposeSuggestions = () => G.activeAccounts().filter((a) => a.type !== 'credit' && !a.purpose && G.suggestInvest(a));
+  G.reviewPurposes = () => {
+    const accs = G.activeAccounts().filter((a) => a.type !== 'credit');
+    const pick = {};
+    accs.forEach((a) => (pick[a.id] = a.purpose || (G.suggestInvest(a) ? 'invest' : 'liquid')));
+    const s = G.sheet(`<h3 class="sheet-title">Qual dinheiro é para as despesas?</h3>
+      <p class="muted">O saldo disponível, a previsão e o aviso de saldo negativo passam a contar só as contas do <b>dia a dia</b>. Poupança e investimentos aparecem à parte, como patrimônio. Marcamos as que parecem ser de investimento — confira:</p>
+      <div class="card flush rv-list">${accs.map((a) => `<div class="rv-row">${G.accBadge(a, 34)}<span class="ro-name">${G.esc(a.name)}<small>${G.money(G.accountBalance(a.id, G.today()))}${!a.purpose && G.suggestInvest(a) ? ' · sugestão' : ''}</small></span>
+        <div class="seg"><button data-rv="${a.id}" data-v="liquid">Dia a dia</button><button data-rv="${a.id}" data-v="invest">Investido</button></div></div>`).join('')}</div>
+      <div class="cov-preview" id="rvPrev"></div>
+      <div class="row-btns"><button class="btn ghost" data-close>Depois</button><button class="btn primary" id="rvOk">Confirmar</button></div>`, { wide: true });
+    const el = s.el;
+    const paint = () => {
+      G.$$('[data-rv]', el).forEach((b) => b.classList.toggle('on', pick[b.dataset.rv] === b.dataset.v));
+      const sum = (v) => G.sum(accs.filter((a) => pick[a.id] === v), (a) => G.accountBalance(a.id, G.today()));
+      el.querySelector('#rvPrev').innerHTML = `<div><small>Disponível</small><b>${G.money(sum('liquid'))}</b></div><div><small>Investido</small><b>${G.money(sum('invest'))}</b></div>`;
+    };
+    paint();
+    G.$$('[data-rv]', el).forEach((b) => (b.onclick = () => { pick[b.dataset.rv] = b.dataset.v; paint(); }));
+    el.querySelector('#rvOk').onclick = () => {
+      accs.forEach((a) => (G.state.accounts.find((x) => x.id === a.id).purpose = pick[a.id]));
+      G.state.settings.purposeReviewed = true;
+      G.save(); s.close(); G.render(); G.toast('Contas organizadas');
+    };
+  };
+
   G.accountDetail = (id) => {
     const a = G.acc(id);
     const list = G.state.tx.filter((t) => t.accountId === id || t.toAccountId === id).sort((x, y) => y.date.localeCompare(x.date)).slice(0, 60);
     const s = G.sheet(`<div class="add-head"><button class="icon-btn" data-close>${G.icon('x')}</button><h3 class="sheet-title" style="margin:0">${G.esc(a.name)}</h3><button class="icon-btn" id="ed">${G.icon('edit')}</button></div>
-      <div class="hero card slim" style="--brand:${a.color}"><div class="hero-top"><span>Saldo hoje</span></div><div class="hero-value">${G.money(G.accountBalance(id, G.today()))}</div>
+      <div class="hero card slim" style="--brand:${a.color}"><div class="hero-top"><span>Saldo hoje</span>${a.type === 'credit' ? '' : `<span class="pill">${G.isInvest(a) ? 'investimento · fora do disponível' : 'dia a dia'}</span>`}</div><div class="hero-value">${G.money(G.accountBalance(id, G.today()))}</div>
       <div class="hero-sub">Saldo inicial ${G.money(a.initial || 0)} · <a href="#" id="adj">corrigir saldo</a></div></div>
       <div class="sec-label">Movimentações recentes</div><div class="flush-list card flush">${list.map(G.txRow).join('') || '<div class="empty small">Sem movimentações.</div>'}</div>`, { wide: true });
     s.el.querySelector('#ed').onclick = () => { s.close(); G.editAccount(a); };
@@ -105,9 +141,16 @@
 
   G.editAccount = (acc, presetType = 'checking') => {
     const a = acc ? { ...acc } : { id: 'a' + G.uid(), name: '', type: presetType, color: G.PALETTE[Math.floor(Math.random() * 16)], initial: 0, closingDay: 3, dueDay: 10, limit: 0 };
+    // finalidade: a gravada; numa conta nova, segue o tipo até o usuário escolher
+    let purposeTouched = !!(acc && acc.purpose);
+    if (!a.purpose) a.purpose = !acc && (a.type === 'savings' || a.type === 'invest') ? 'invest' : 'liquid';
     const s = G.sheet(`<h3 class="sheet-title">${acc ? 'Editar conta' : 'Nova conta'}</h3>
       <div class="field"><span>Tipo</span><div class="chips">${Object.entries(G.ACCOUNT_TYPES).map(([k, v]) => `<button class="chip ${a.type === k ? 'on' : ''}" data-ty="${k}">${G.icon(v.icon, 16)}${v.label}</button>`).join('')}</div></div>
       <label class="field"><span>Nome</span><input id="an" value="${G.esc(a.name)}" placeholder="Ex.: Nubank, Itaú, Carteira"></label>
+      <div class="field" id="purF"><span>Para que serve</span><div class="purpose-pick">
+        <button class="purpose-opt" data-pu="liquid">${G.icon('wallet', 20)}<b>Dia a dia</b><small>Paga as despesas. Entra no saldo disponível.</small></button>
+        <button class="purpose-opt" data-pu="invest">${G.icon('trend', 20)}<b>Investimento ou reserva</b><small>Poupança, CDB, Tesouro, ações… Fica fora do disponível.</small></button>
+      </div></div>
       <label class="field" id="initF"><span>Saldo atual</span><input id="ai" inputmode="decimal" value="${a.initial ? (a.initial / 100).toFixed(2).replace('.', ',') : ''}" placeholder="0,00"></label>
       <div id="ccF" class="two">
         <label class="field"><span>Dia do fechamento</span><input id="cd" type="number" min="1" max="31" value="${a.closingDay || 3}"></label>
@@ -117,9 +160,18 @@
       <div class="field"><span>Cor</span><div class="color-grid">${G.PALETTE.map((p) => `<button class="color ${p === a.color ? 'on' : ''}" style="background:${p}" data-c="${p}"></button>`).join('')}</div></div>
       <div class="row-btns">${acc ? `<button class="btn ghost danger-text" id="arch">${G.icon('trash', 18)} Arquivar</button>` : ''}<button class="btn primary" id="ok">Salvar</button></div>`);
     const el = s.el;
-    const paint = () => { el.querySelector('#ccF').classList.toggle('hidden', a.type !== 'credit'); el.querySelector('#initF').classList.toggle('hidden', a.type === 'credit' || !!acc); };
+    const paint = () => {
+      el.querySelector('#ccF').classList.toggle('hidden', a.type !== 'credit'); el.querySelector('#initF').classList.toggle('hidden', a.type === 'credit' || !!acc);
+      el.querySelector('#purF').classList.toggle('hidden', a.type === 'credit');
+      G.$$('[data-pu]', el).forEach((x) => x.classList.toggle('on', x.dataset.pu === a.purpose));
+    };
     paint();
-    G.$$('[data-ty]', el).forEach((b) => (b.onclick = () => { a.type = b.dataset.ty; G.$$('[data-ty]', el).forEach((x) => x.classList.toggle('on', x === b)); paint(); }));
+    G.$$('[data-ty]', el).forEach((b) => (b.onclick = () => {
+      a.type = b.dataset.ty; G.$$('[data-ty]', el).forEach((x) => x.classList.toggle('on', x === b));
+      if (!purposeTouched) a.purpose = a.type === 'savings' || a.type === 'invest' ? 'invest' : 'liquid';
+      paint();
+    }));
+    G.$$('[data-pu]', el).forEach((b) => (b.onclick = () => { a.purpose = b.dataset.pu; purposeTouched = true; paint(); }));
     G.$$('.color', el).forEach((b) => (b.onclick = () => { a.color = b.dataset.c; G.$$('.color', el).forEach((x) => x.classList.toggle('on', x === b)); }));
     el.querySelector('#ok').onclick = () => {
       a.name = el.querySelector('#an').value.trim();
@@ -128,6 +180,7 @@
       a.closingDay = Math.max(1, Math.min(31, Number(el.querySelector('#cd').value) || 3));
       a.dueDay = Math.max(1, Math.min(31, Number(el.querySelector('#dd').value) || 10));
       a.limit = G.parseMoney(el.querySelector('#lm').value);
+      if (a.type === 'credit') delete a.purpose;
       if (acc) Object.assign(G.state.accounts.find((x) => x.id === acc.id), a); else G.state.accounts.push(a);
       G.save(); G.render(); s.close(); G.toast(acc ? 'Conta atualizada' : 'Conta criada');
     };
@@ -380,14 +433,32 @@
       const s = G.sheet(`<h3 class="sheet-title">${sign > 0 ? 'Guardar em' : 'Retirar de'} ${G.esc(g.name)}</h3>
         <label class="field"><span>Valor</span><input id="v" inputmode="decimal" placeholder="0,00"></label>
         <label class="check"><input type="checkbox" id="mk" checked> Registrar como ${sign > 0 ? 'saída' : 'entrada'} numa conta</label><div id="ac"></div>
+        ${G.investAccounts().length ? `<div id="invF"><div class="field-label">${sign > 0 ? 'Onde o dinheiro fica guardado' : 'De onde o dinheiro sai'}</div><div id="ic"></div>
+          <p class="muted small" id="invTxt"></p></div>` : ''}
         <div class="row-btns"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="ok">Confirmar</button></div>`);
-      let accId = (G.activeAccounts().find((a) => a.type !== 'credit') || {}).id;
-      s.el.querySelector('#ac').appendChild(G.accountChips(accId, (id2) => (accId = id2), { types: ['checking', 'savings', 'cash', 'invest'] }));
+      const hasInv = G.investAccounts().length > 0;
+      // com contas de investimento: a conta de cima é a do dia a dia, e a de baixo é onde o dinheiro mora
+      const liquidIds = G.liquidAccounts().map((a) => a.id);
+      let accId = hasInv ? liquidIds[0] : (G.activeAccounts().find((a) => a.type !== 'credit') || {}).id;
+      let invId = hasInv ? (G.investAccounts()[0] || {}).id : null;
+      s.el.querySelector('#ac').appendChild(G.accountChips(accId, (id2) => (accId = id2), hasInv ? { types: ['checking', 'savings', 'cash', 'invest'], only: liquidIds } : { types: ['checking', 'savings', 'cash', 'invest'] }));
+      if (hasInv) {
+        const ic = G.accountChips(invId, (id2) => { invId = id2; paintInv(); }, { only: G.investAccounts().map((a) => a.id) });
+        const none = G.h(`<button class="chip" data-id="">Nenhuma</button>`);
+        ic.appendChild(none);
+        none.onclick = () => { G.$$('.chip', ic).forEach((x) => x.classList.remove('on')); none.classList.add('on'); invId = null; paintInv(); };
+        s.el.querySelector('#ic').appendChild(ic);
+      }
+      const paintInv = () => { const t = s.el.querySelector('#invTxt'); if (t) t.textContent = invId ? (sign > 0 ? 'Vira um aporte: transferência do dia a dia para o investimento. Não conta como despesa.' : 'Vira um resgate: transferência do investimento para o dia a dia. Não conta como receita.') : (sign > 0 ? 'Sem conta de investimento, sai como despesa da categoria Investimentos.' : 'Entra como receita na conta escolhida.'); };
+      paintInv();
       setTimeout(() => s.el.querySelector('#v').focus(), 250);
       s.el.querySelector('#ok').onclick = () => {
         const v = G.parseMoney(s.el.querySelector('#v').value); if (!v) return;
         g.saved = Math.max(0, g.saved + sign * v);
-        if (s.el.querySelector('#mk').checked && accId) G.addTx({ type: sign > 0 ? 'expense' : 'income', amount: v, date: G.today(), desc: `${sign > 0 ? 'Guardado em' : 'Retirado de'} ${g.name}`, categoryId: sign > 0 ? 'investir' : 'outras_receitas', accountId: accId, goalId: g.id });
+        if (s.el.querySelector('#mk').checked && accId) {
+          if (invId) G.addTx({ type: 'transfer', amount: v, date: G.today(), desc: `${sign > 0 ? 'Aporte' : 'Resgate'} · ${g.name}`, accountId: sign > 0 ? accId : invId, toAccountId: sign > 0 ? invId : accId, goalId: g.id });
+          else G.addTx({ type: sign > 0 ? 'expense' : 'income', amount: v, date: G.today(), desc: `${sign > 0 ? 'Guardado em' : 'Retirado de'} ${g.name}`, categoryId: sign > 0 ? 'investir' : 'outras_receitas', accountId: accId, goalId: g.id });
+        }
         G.save(); G.render(); s.close(); G.toast(sign > 0 ? 'Guardado!' : 'Retirado');
       };
     };

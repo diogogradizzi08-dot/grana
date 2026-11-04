@@ -39,8 +39,31 @@
     }
     return b;
   };
-  // patrimônio disponível: contas e dinheiro, sem o cartão (o cartão aparece como fatura)
-  G.totalBalance = () => G.sum(G.activeAccounts().filter((a) => a.type !== 'credit'), (a) => G.accountBalance(a.id, G.today()));
+  // ---------- disponível × investido ----------
+  // Cada conta (menos cartão) tem uma finalidade: 'liquid' (dia a dia — paga as despesas) ou
+  // 'invest' (poupança, reserva, CDB…). Só o dia a dia entra no saldo disponível, na previsão e
+  // no aviso de saldo negativo: dinheiro guardado não costuma pagar a conta de luz.
+  // Conta sem finalidade gravada (as de antes) vale como dia a dia até o usuário confirmar.
+  G.INVEST_RX = /poupan|reserva|invest|cdb|lci|lca|tesouro|selic|a[cç][oõ]es|fundo|caixinha|cofrinho|previd|cripto|renda fixa|corretora|aplica/i;
+  G.isInvest = (a) => !!a && a.type !== 'credit' && a.purpose === 'invest';
+  G.isLiquid = (a) => !!a && a.type !== 'credit' && a.purpose !== 'invest';
+  // sugestão para conta nova ou antiga: pelo tipo ou pelo nome
+  G.suggestInvest = (a) => a.type === 'savings' || a.type === 'invest' || G.INVEST_RX.test(G.norm ? G.norm(a.name || '') : (a.name || ''));
+  G.liquidAccounts = () => G.activeAccounts().filter(G.isLiquid);
+  G.investAccounts = () => G.activeAccounts().filter(G.isInvest);
+  G.liquidBalance = () => G.sum(G.liquidAccounts(), (a) => G.accountBalance(a.id, G.today()));
+  G.investedBalance = () => G.sum(G.investAccounts(), (a) => G.accountBalance(a.id, G.today()));
+  G.netWorth = () => G.liquidBalance() + G.investedBalance();
+  // saldo disponível: só as contas do dia a dia, sem o cartão (o cartão aparece como fatura)
+  G.totalBalance = G.liquidBalance;
+  // transferência entre os dois grupos tem nome: aporte (guarda) e resgate (tira)
+  G.transferKind = (t) => {
+    if (t.type !== 'transfer') return null;
+    const from = G.acc(t.accountId), to = G.acc(t.toAccountId);
+    if (G.isLiquid(from) && G.isInvest(to)) return 'aporte';
+    if (G.isInvest(from) && G.isLiquid(to)) return 'resgate';
+    return null;
+  };
 
   // ---------- fluxo de caixa futuro ----------
   // Tudo o que vai entrar e sair das contas (sem o cartão) entre hoje e `days` dias à frente:
@@ -49,7 +72,8 @@
   // Compra no cartão não entra sozinha: ela sai da conta quando a fatura vence.
   G.forecast = (days = 30) => {
     const today = G.today(), end = G.addDays(today, days);
-    const isCash = (id) => { const a = G.acc(id); return a.type !== 'credit' && !a.archived; };
+    // só o dia a dia: aporte é saída do disponível, resgate é entrada; mexer dentro dos investimentos não muda nada
+    const isCash = (id) => { const a = G.acc(id); return G.isLiquid(a) && !a.archived; };
     const effect = (type, amount, accountId, toAccountId) => {
       if (type === 'income') return isCash(accountId) ? amount : 0;
       if (type === 'expense') return isCash(accountId) ? -amount : 0;

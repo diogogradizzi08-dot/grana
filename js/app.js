@@ -1,6 +1,6 @@
 /* Grana — casca do app: navegação, tema, primeira abertura e dados de exemplo. */
 (function (G) {
-  G.VERSION = '1.3.1'; // ao publicar: igual ao version.json e suba o VERSION do sw.js
+  G.VERSION = '1.4.0'; // ao publicar: igual ao version.json e suba o VERSION do sw.js
   G.screens = G.screens || {};
   const TABS = [['home', 'home', 'Início'], ['tx', 'list', 'Lançamentos'], ['insights', 'pie', 'Análises'], ['more', 'grid', 'Mais']];
   const MORE_ROUTES = ['accounts', 'budgets', 'goals', 'recurring', 'categories', 'import', 'settings'];
@@ -82,7 +82,7 @@
     const st = G.state;
     st.settings.geminiKey = keepKey; st.settings.onboarded = true; st.settings.name = st.settings.name || 'Diogo';
     st.accounts.push({ id: 'nubank', name: 'Nubank', type: 'credit', color: '#7C3AED', initial: 0, closingDay: 3, dueDay: 10, limit: 800000 });
-    st.accounts.push({ id: 'reserva', name: 'Reserva', type: 'savings', color: '#0369A1', initial: 1250000 });
+    st.accounts.push({ id: 'reserva', name: 'Reserva', type: 'savings', color: '#0369A1', initial: 1250000, purpose: 'invest' });
     st.accounts[0].initial = 320000; st.accounts[1].initial = 60000;
     let seed = 7; const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
     const pick = (a) => a[Math.floor(rnd() * a.length)];
@@ -173,6 +173,11 @@
     G.render();
     if (G.storageBroken) G.toast('Este navegador não deixou salvar dados. Abra pelo Chrome.', { icon: 'alert' });
     if (!G.state.settings.onboarded && !G.state.tx.length) setTimeout(onboarding, 300);
+    // uma vez: contas antigas que parecem investimento — o usuário confirma antes de o saldo mudar
+    else if (!G.state.settings.purposeReviewed) {
+      if (G.purposeSuggestions().length) setTimeout(() => G.reviewPurposes(), 900);
+      else { G.state.settings.purposeReviewed = true; G.save(); }
+    }
     // atalho do ícone instalado (manifest shortcuts)
     const p = new URLSearchParams(location.search);
     if (p.get('a') === 'scan') setTimeout(() => G.openScan(), 400);
