@@ -708,3 +708,7 @@ button.ccv:active { transform: scale(.985); }
 .aud-ok summary { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 700; font-size: 14px; color: var(--muted); padding: 8px 0; list-style: none; }
 .aud-ok summary::-webkit-details-marker { display: none; }
 .aud-pay { display: flex; gap: 6px; align-items: flex-start; }
+.aud-stamp span { text-align: center; }
+.aud-stamp .link { font-size: 12.5px; }
+.aud-keys { flex-wrap: wrap; }
+.btn.warn-btn { background: var(--warn); }

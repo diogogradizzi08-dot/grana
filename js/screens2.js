@@ -214,7 +214,7 @@
       ${inv.left > 0 ? `<button class="btn ${inv.status === 'open' ? 'ghost' : 'primary'} big wide-btn" id="pay">${G.icon('check', 18)} ${inv.status === 'open' ? 'Antecipar pagamento de ' : 'Pagar '}${G.money(inv.left)}</button>`
         : inv.status === 'paid' ? `<div class="inv-paid">${G.icon('check', 18)} Fatura paga${inv.paid > inv.total ? ` · pago a mais ${G.money(inv.paid - inv.total)}` : ''}</div>` : ''}
       <div class="row-btns inv-tools"><button class="btn ghost" id="addHere">${G.icon('plus', 18)} Nova compra</button><button class="btn ghost" id="audit">${G.icon('scan', 18)} Conferir fatura</button></div>
-      ${(a.audited || {})[key] ? `<div class="aud-stamp">${G.icon('check', 15)} Conferida com a fatura do banco em ${G.shortDate(a.audited[key].at)}${a.audited[key].bank != null ? ` · banco ${G.money(a.audited[key].bank)}` : ''}</div>` : ''}
+      ${(a.audited || {})[key] ? `<div class="aud-stamp">${G.icon('check', 15)}<span>Conferida com a fatura do banco em ${G.shortDate(a.audited[key].at)}${a.audited[key].bank != null ? ` · banco ${G.money(a.audited[key].bank)}` : ''}${a.audited[key].bank != null && a.audited[key].bank !== inv.total ? ` · <b class="neg">hoje ${G.money(inv.total)}</b>` : ''}</span>${a.audited[key].undo ? '<button class="link" id="auUndo">desfazer</button>' : ''}</div>` : ''}
       <div class="sec-label">Faturas</div>
       <div class="inv-strip">${strip.map(({ k, inv: x }) => `<button data-k="${k}" class="${k === key ? 'on' : ''} st-${x.status}"><span class="bar"><i style="height:${Math.max(4, (x.total / max) * 100)}%"></i></span>
         <b>${x.total > 0 ? G.moneyShort(x.total) : '—'}</b><small>${G.cap(G.monthAbbr(k))}</small><em>${x.status === 'paid' ? 'paga' : k === cur ? 'atual' : x.status === 'open' ? '' : x.label}</em></button>`).join('')}</div>
@@ -230,6 +230,7 @@
     G.bindDupBanner(s.el, () => s.close());
     s.el.querySelector('#addHere').onclick = () => { s.close(); setTimeout(() => G.openAdd({ type: 'expense', preset: { accountId: accId, invoice: key } }), 200); };
     s.el.querySelector('#audit').onclick = () => { s.close(); setTimeout(() => G.openAudit(accId, key), 200); };
+    const au = s.el.querySelector('#auUndo'); if (au) au.onclick = () => { s.close(); setTimeout(() => G.undoAudit(accId, key), 200); };
     const pay = s.el.querySelector('#pay');
     // o pagamento leva a fatura gravada: não depende mais da data cair "perto" do vencimento
     if (pay) pay.onclick = () => { s.close(); G.openAdd({ type: 'transfer', preset: { amount: inv.left, toAccountId: accId, payInvoice: key, desc: `Fatura ${a.name} ${G.monthName(key, false)}`, accountId: (G.activeAccounts().find((x) => x.type === 'checking') || {}).id, date: G.today() } }); };
@@ -568,8 +569,16 @@
     root.innerHTML = `<header class="topbar"><a href="#more" class="icon-btn">${G.icon('left')}</a><h1>Importar extrato</h1></header>
       <div class="card"><p>Baixe o extrato no app ou site do seu banco em <b>OFX</b> (o melhor, quase todo banco oferece) ou <b>CSV</b> e escolha o arquivo aqui. O Grana classifica cada linha sozinho e ignora o que já foi lançado.</p>
         <label class="btn primary big wide-btn">${G.icon('upload', 20)} Escolher arquivo OFX ou CSV<input type="file" accept=".ofx,.csv,.txt,.qfx" hidden id="imp"></label>
-        <p class="muted small">Também dá para importar a fatura do cartão em OFX — escolha a conta do cartão na próxima tela.</p>
-        <p class="muted small">Para <b>conferir</b> uma fatura do cartão (PDF, foto ou OFX) contra o que já está lançado, abra a fatura em Contas e cartões e toque em <b>Conferir fatura</b>.</p></div>`;
+        <p class="muted small">Fatura de <b>cartão</b>: escolha o cartão na próxima tela e o arquivo é <b>conferido</b> contra a fatura (a do banco vale), em vez de lançado por cima. Em PDF ou foto, abra a fatura em Contas e cartões e toque em <b>Conferir fatura</b>.</p></div>
+      ${importsHtml()}`;
+    G.$$('[data-delimp]', root).forEach((b) => (b.onclick = async () => {
+      const g = importBatches().find((x) => x.id === b.dataset.delimp);
+      if (!g || !(await G.confirm('Apagar esta importação?', `Saem os <b>${g.list.length} lançamentos</b> importados em ${G.shortDate(g.day)} na conta ${G.esc(G.acc(g.accountId).name)} (${G.money(g.total, { force: true })}). O que você lançou à mão não é tocado.`, { ok: 'Apagar', danger: true }))) return;
+      G.snapshot();
+      const ids = new Set(g.list.map((t) => t.id));
+      G.state.tx = G.state.tx.filter((t) => !ids.has(t.id));
+      G.save(); G.render(); G.toast(`${ids.size} lançamentos importados apagados`, { undo: true });
+    }));
     root.querySelector('#imp').onchange = async (e) => {
       const file = e.target.files[0]; if (!file) return;
       const buf = await file.arrayBuffer();
@@ -580,6 +589,25 @@
       reviewImport(rows);
     };
   };
+  // importações já feitas: um lote por conta e momento (as antigas não têm lote — junta o que entrou no mesmo minuto)
+  function importBatches() {
+    const m = {};
+    for (const t of G.state.tx) {
+      if (t.source !== 'import') continue;
+      const id = t.importBatch || t.accountId + ':' + Math.floor((t.createdAt || 0) / 60000);
+      const g = m[id] || (m[id] = { id, accountId: t.accountId, at: t.createdAt || 0, list: [], total: 0 });
+      g.list.push(t); g.total += t.type === 'income' ? t.amount : -t.amount;
+    }
+    return Object.values(m).map((g) => ({ ...g, day: new Date(g.at).toISOString().slice(0, 10) })).sort((a, b) => b.at - a.at);
+  }
+  function importsHtml() {
+    const bs = importBatches().slice(0, 8);
+    if (!bs.length) return '';
+    return `<div class="sec-label">Importações feitas</div><div class="card flush">${bs.map((g) => `<div class="item-row">${G.accBadge(G.acc(g.accountId), 32)}
+      <div class="item-main"><span class="tx-title">${G.esc(G.acc(g.accountId).name)} · ${g.list.length} lançamentos</span><small>importados em ${G.shortDate(g.day)} · saldo ${G.money(g.total, { force: true })}</small></div>
+      <button class="btn sm ghost danger-text" data-delimp="${g.id}">${G.icon('trash', 16)} Apagar</button></div>`).join('')}</div>
+      <p class="hint">${G.icon('info', 14)} Se uma importação bagunçou uma conta, apague o lote aqui. Só saem os lançamentos daquele arquivo.</p>`;
+  }
   G.parseOFX = (text) => parseOFX(text);
   G.parseCSV = (text) => parseCSV(text);
   function parseOFX(text) {
@@ -624,7 +652,15 @@
     let accountId = (G.activeAccounts()[0] || {}).id;
     let invert = false;
     const existing = new Set(G.state.tx.map((t) => t.fitid).filter(Boolean));
-    const dupKey = (r, acc) => G.state.tx.some((t) => t.accountId === acc && t.date === r.date && Math.abs(t.amount) === Math.abs(r.amount) && (t.type === 'expense') === (r.amount < 0));
+    // já lançado = mesmo valor e mesmo tipo na mesma conta, até 3 dias de diferença, qualquer nome (quem lança à mão
+    // não escreve como o banco). Cada lançamento do Grana só "cobre" uma linha do arquivo.
+    let claimed = new Set();
+    const dupKey = (r, acc) => {
+      const t = G.state.tx.find((x) => !claimed.has(x.id) && x.accountId === acc && x.amount === Math.abs(r.amount) && (x.type === 'expense') === (r.amount < 0) && x.type !== 'transfer'
+        && Math.abs((G.parseDate(x.date) - G.parseDate(r.date)) / 864e5) <= 3);
+      if (t) claimed.add(t.id);
+      return !!t;
+    };
     const s = G.sheet(`<div class="add-head"><button class="icon-btn" data-close>${G.icon('x')}</button><h3 class="sheet-title" style="margin:0">${rows.length} lançamentos no arquivo</h3><span style="width:40px"></span></div>
       <div class="sec-label">Para qual conta?</div><div id="ia"></div>
       <label class="check"><input type="checkbox" id="inv"> Os sinais estão trocados (compras aparecem positivas — comum em CSV de fatura de cartão)</label>
@@ -634,6 +670,15 @@
     let prepared = [];
     const paint = () => {
       const acc = G.acc(accountId);
+      claimed = new Set();
+      el.querySelector('#inv').closest('label').classList.toggle('hidden', acc.type === 'credit');
+      el.querySelector('#iok').textContent = acc.type === 'credit' ? 'Conferir com a fatura' : 'Importar';
+      if (acc.type === 'credit') {
+        // cartão não se importa por cima: pagamento viraria crédito e o que já foi lançado com outro nome, repetido
+        el.querySelector('#isum').innerHTML = `<div class="info-box">${G.icon('card', 18)}<span><b>Fatura de cartão é conferida, não importada.</b> O Grana compara o arquivo com a fatura do ${G.esc(acc.name)}: lança o que falta, corrige valores, tira o que não está no banco e ignora o pagamento da fatura anterior. Você revisa antes de aplicar.</span></div>`;
+        el.querySelector('#ilist').innerHTML = '';
+        return;
+      }
       prepared = rows.map((r) => {
         const amt = invert || acc.type === 'credit' && rows.filter((x) => x.amount > 0).length > rows.length / 2 ? -r.amount : r.amount;
         const type = amt < 0 ? 'expense' : 'income';
@@ -658,8 +703,9 @@
     el.querySelector('#inv').onchange = (e) => { invert = e.target.checked; paint(); };
     paint();
     el.querySelector('#iok').onclick = () => {
-      const on = prepared.filter((p) => p.on);
-      on.forEach((p) => G.addTx({ type: p.type, amount: Math.abs(p.amt), date: p.date, desc: p.desc, categoryId: p.categoryId, accountId, source: 'import', fitid: p.fitid }));
+      if (G.acc(accountId).type === 'credit') { s.close(); setTimeout(() => G.openAuditRows(accountId, rows), 220); return; }
+      const on = prepared.filter((p) => p.on), batch = G.uid();
+      on.forEach((p) => G.addTx({ type: p.type, amount: Math.abs(p.amt), date: p.date, desc: p.desc, categoryId: p.categoryId, accountId, source: 'import', fitid: p.fitid, importBatch: batch }));
       G.save(); G.render(); s.close(); G.toast(`${on.length} lançamentos importados`);
       G.go('tx');
     };

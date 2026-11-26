@@ -1,6 +1,10 @@
 /* Auditoria da fatura do cartão: a fatura do banco (PDF, foto ou OFX/CSV) contra o que está no Grana.
    A IA só LÊ a fatura. Quem compara é o app, linha por linha, e quem decide o que muda é a pessoa:
-   nada é lançado, ajustado ou apagado sem ela marcar. */
+   nada é lançado, ajustado ou apagado sem ela tocar em Aplicar.
+   A FATURA DO BANCO É A VERDADE: com as sugestões de fábrica, depois de aplicar, a fatura do Grana
+   fica com exatamente o total do banco. O que está no Grana e não está no banco sai (marcado para
+   apagar), e uma diferença de total que as linhas não explicam entra como ajuste.
+   Toda conferência guarda como era antes, para poder ser desfeita. */
 (function (G) {
   const days = (a, b) => Math.round((G.parseDate(a) - G.parseDate(b)) / 864e5);
   const monthsBetween = (a, b) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7));
@@ -36,6 +40,17 @@
     const ai = s.el.querySelector('#auAi');
     if (ai) ai.onchange = (e) => { const files = [...e.target.files]; if (!files.length) return; s.close(); run(a, key, () => readWithAi(a, key, files)); };
     s.el.querySelector('#auFile').onchange = (e) => { const file = e.target.files[0]; if (!file) return; s.close(); run(a, key, () => readFile(file)); };
+  };
+
+  // a tela "Importar extrato" manda para cá o arquivo de um CARTÃO: cartão não se importa às cegas, se confere
+  G.openAuditRows = (accId, rows) => {
+    const a = G.acc(accId), st = rowsToStatement(rows);
+    if (!st.items.length) { G.toast('Não encontrei lançamentos nesse arquivo', { icon: 'alert' }); return; }
+    // a fatura é a da compra mais recente à vista (parcela antiga traz a data da compra original)
+    const recent = st.items.filter((x) => x.sign === 'charge' && !x.inst && x.date).map((x) => x.date).sort().pop()
+      || st.items.map((x) => x.date).filter(Boolean).sort().pop() || G.today();
+    const key = G.invoiceKey(a, recent);
+    review(a, key, key, st);
   };
 
   async function run(a, key, read) {
@@ -102,7 +117,9 @@ Regras:
     const buf = await file.arrayBuffer();
     let text = new TextDecoder('utf-8').decode(buf);
     if (text.includes('�')) text = new TextDecoder('windows-1252').decode(buf);
-    const rows = /<OFX>|OFXHEADER/i.test(text) ? G.parseOFX(text) : G.parseCSV(text);
+    return rowsToStatement(/<OFX>|OFXHEADER/i.test(text) ? G.parseOFX(text) : G.parseCSV(text));
+  }
+  function rowsToStatement(rows) {
     // fatura em OFX traz compra negativa; em CSV costuma vir positiva. Vale o sinal da maioria.
     const neg = rows.filter((r) => r.amount < 0).length >= rows.length / 2;
     const items = rows.map((r) => {
@@ -141,7 +158,8 @@ Regras:
         let best = null, bestScore = -1;
         for (const c of app) {
           if (used.has(c.t.id) || c.sign !== l.sign || !accept(l, c.t)) continue;
-          const sc = sim(l.desc, c.t.desc) * 2 + (instMatch(l, c.t) ? 1 : 0) - Math.min(near(l, c.t), 60) / 30;
+          // entre iguais, fica o que a pessoa lançou à mão (nome e categoria dela); o importado sai
+          const sc = sim(l.desc, c.t.desc) * 2 + (instMatch(l, c.t) ? 1 : 0) - Math.min(near(l, c.t), 60) / 30 + (['import', 'audit'].includes(c.t.source) ? 0 : 3);
           if (sc > bestScore) { bestScore = sc; best = c.t; }
         }
         if (!best) return;
@@ -149,10 +167,12 @@ Regras:
         (kind === 'ok' ? ok : diff).push({ line: l, t: best, on: true });
       });
     };
-    // 1º mesmo valor e algum sinal de que é a mesma compra; 2º mesmo valor; 3º mesmo nome com valor diferente
+    // 1º mesmo valor e algum sinal de que é a mesma compra; 2º mesmo valor, qualquer nome (o nome que a pessoa
+    // deu raramente é o do banco); 3º valor diferente SÓ com prova forte — mesma parcela e nome parecido, ou mesmo
+    // nome no mesmo dia. Com prova fraca, trocar o valor de uma compra pelo de OUTRA estragava a fatura.
     pass((l, t) => t.amount === l.amount && (sim(l.desc, t.desc) >= 0.34 || near(l, t) <= 3 || instMatch(l, t)), 'ok');
-    pass((l, t) => t.amount === l.amount, 'ok');
-    pass((l, t) => t.amount !== l.amount && (sim(l.desc, t.desc) >= 0.5 || instMatch(l, t)) && t.amount < l.amount * 3 && l.amount < t.amount * 3, 'diff');
+    pass((l, t) => t.amount === l.amount && near(l, t) <= 45, 'ok');
+    pass((l, t) => t.amount !== l.amount && ((instMatch(l, t) && sim(l.desc, t.desc) >= 0.34) || (sim(l.desc, t.desc) >= 0.6 && near(l, t) <= 3)), 'diff');
     // o que sobrou da fatura: está em outra fatura do Grana (perto) ou falta de verdade
     const others = G.state.tx.filter((t) => t.accountId === a.id && (t.type === 'expense' || t.type === 'income') && !used.has(t.id)
       && Math.abs(monthsBetween(G.txInvoiceKey(a, t), key)) <= 2 && G.txInvoiceKey(a, t) !== key);
@@ -163,7 +183,15 @@ Regras:
       if (t) { used.add(t.id); wrong.push({ line: l, t, from: G.txInvoiceKey(a, t), on: true }); return; }
       missing.push({ line: l, on: true, rest: true, categoryId: l.sign === 'credit' ? 'reembolso' : l.fee ? 'tarifas' : (G.suggestCategory(l.desc, 'expense') || l.category || 'outros') });
     });
-    const extra = app.filter((c) => !used.has(c.t.id)).map((c) => ({ t: c.t, action: 'keep' }));
+    // o que sobrou dos dois lados e é a mesma parcela (ou o mesmo dia com nome parecido): é a mesma compra com
+    // outro valor — troca o valor e mantém o lançamento da pessoa, em vez de apagar um e criar outro
+    for (let i = missing.length - 1; i >= 0; i--) {
+      const l = missing[i].line;
+      const c = app.find((x) => !used.has(x.t.id) && x.sign === l.sign && ((l.inst && x.t.installment && l.inst.n === x.t.installment.n && l.inst.total === x.t.installment.total) || (near(l, x.t) <= 2 && sim(l.desc, x.t.desc) >= 0.34)));
+      if (c) { used.add(c.t.id); diff.push({ line: l, t: c.t, on: true }); missing.splice(i, 1); }
+    }
+    // o resto do Grana não está no banco: o banco é a verdade, então a sugestão é apagar
+    const extra = app.filter((c) => !used.has(c.t.id)).map((c) => ({ t: c.t, action: 'del' }));
     const payments = st.items.filter((x) => x.sign === 'payment');
     return { inv, ok, diff, wrong, missing, extra, payments };
   }
@@ -171,12 +199,19 @@ Regras:
   // ---------- revisão ----------
   function review(a, key, askedKey, st) {
     const R = reconcile(a, key, st);
-    const bankTotal = st.total != null ? st.total : G.sum(st.items.filter((x) => x.sign === 'charge'), (x) => x.amount) - G.sum(st.items.filter((x) => x.sign === 'credit'), (x) => x.amount);
-    const s = G.sheet(`<div class="add-head"><button class="icon-btn" data-close>${G.icon('x')}</button><h3 class="sheet-title" style="margin:0">Fatura de ${G.monthName(key)}</h3><span style="width:40px"></span></div>
-      ${key !== askedKey ? `<div class="info-box">${G.icon('info', 18)}<span>Pelo vencimento, esta é a fatura de <b>${G.monthName(key)}</b> (você abriu ${G.monthName(askedKey)}). A conferência é contra ela.</span></div>` : ''}
+    const linesSum = G.sum(st.items.filter((x) => x.sign === 'charge'), (x) => x.amount) - G.sum(st.items.filter((x) => x.sign === 'credit'), (x) => x.amount);
+    const bankTotal = st.total != null ? st.total : linesSum;
+    // o total impresso na fatura manda; se as linhas lidas não chegam nele, a diferença entra como ajuste
+    R.adjust = st.total != null && st.total !== linesSum ? { amount: st.total - linesSum, on: true } : null;
+    const s = G.sheet(`<div class="add-head"><button class="icon-btn" data-close>${G.icon('x')}</button><h3 class="sheet-title" style="margin:0">Conferir fatura</h3><span style="width:40px"></span></div>
+      <div class="sec-label">Qual fatura do ${G.esc(a.name)} é esta?</div>
+      <div class="chips aud-keys">${[-1, 0, 1].map((i) => G.addMonths(key, i)).map((k) => `<button class="chip ${k === key ? 'on' : ''}" data-ak="${k}">${G.cap(G.monthAbbr(k))} · vence ${G.shortDate(G.invoiceDue(a, k))}</button>`).join('')}</div>
+      ${key !== askedKey ? `<p class="muted small">Pelo vencimento impresso, é a de <b>${G.monthName(key)}</b> (você abriu ${G.monthName(askedKey)}). Se não for, toque na certa.</p>` : ''}
+      <div class="info-box">${G.icon('check', 18)}<span><b>A fatura do banco é a referência.</b> Com as sugestões marcadas, a fatura do Grana fica com exatamente o total do banco. Dá para desfazer depois.</span></div>
       <div id="auSum"></div><div id="auList"></div>
       <div class="add-foot"><button class="btn primary big" id="auOk"></button></div>`, { wide: true, full: true });
     const el = s.el;
+    G.$$('[data-ak]', el).forEach((b) => (b.onclick = () => { if (b.dataset.ak === key) return; s.close(); setTimeout(() => review(a, b.dataset.ak, askedKey, st), 220); }));
     const sgn = (l) => (l.sign === 'credit' ? -1 : 1);
     const appSigned = (t) => (t.type === 'income' ? -t.amount : t.amount);
     // o total do Grana depois do que está marcado: é a resposta para "vai fechar?"
@@ -186,9 +221,10 @@ Regras:
       R.diff.forEach((d) => { if (d.on) v += sgn(d.line) * d.line.amount - appSigned(d.t); });
       R.wrong.forEach((w) => { if (w.on) v += appSigned(w.t); });
       R.extra.forEach((x) => { if (x.action !== 'keep') v -= appSigned(x.t); });
+      if (R.adjust && R.adjust.on) v += R.adjust.amount;
       return v;
     };
-    const count = () => R.missing.filter((m) => m.on).length + R.diff.filter((d) => d.on).length + R.wrong.filter((w) => w.on).length + R.extra.filter((x) => x.action !== 'keep').length;
+    const count = () => R.missing.filter((m) => m.on).length + R.diff.filter((d) => d.on).length + R.wrong.filter((w) => w.on).length + R.extra.filter((x) => x.action !== 'keep').length + (R.adjust && R.adjust.on ? 1 : 0);
     const line = (l) => `${l.date ? G.shortDate(l.date) : ''}${l.inst ? ` · parcela ${l.inst.n}/${l.inst.total}` : ''}`;
 
     const paintSum = () => {
@@ -201,7 +237,8 @@ Regras:
         <div class="aud-counts"><span class="pill ok">${R.ok.length} conferem</span>${R.missing.length ? `<span class="pill late">${R.missing.length} faltam</span>` : ''}${R.diff.length ? `<span class="pill due">${R.diff.length} com valor diferente</span>` : ''}${R.wrong.length ? `<span class="pill due">${R.wrong.length} em outra fatura</span>` : ''}${R.extra.length ? `<span class="pill">${R.extra.length} só no Grana</span>` : ''}</div>
         ${st.total == null ? '<p class="muted small">O arquivo não traz o total: o total do banco é a soma das linhas.</p>' : ''}</div>`;
       const n = count(), b = el.querySelector('#auOk');
-      b.textContent = n ? `Aplicar ${n} ajuste${n > 1 ? 's' : ''}` : 'Concluir conferência';
+      b.textContent = n ? `Aplicar ${n} ajuste${n > 1 ? 's' : ''}${gapAfter ? ' (não vai bater)' : ''}` : 'Concluir conferência';
+      b.classList.toggle('warn-btn', !!gapAfter);
     };
 
     const paintList = () => {
@@ -223,10 +260,14 @@ Regras:
           ${G.catBadge(G.cat(w.t.categoryId), 32)}
           <div class="item-main"><span class="tx-title">${G.esc(G.baseName(w.t))}${w.t.installment ? ` (${w.t.installment.n}/${w.t.installment.total})` : ''}</span><small>está na fatura de ${G.monthName(w.from, false)} → vem para ${G.monthName(key, false)}</small></div>
           <b>${G.money(w.t.amount, { force: true })}</b></div>`).join('')}</div>`;
-      if (R.extra.length) h += `<div class="sec-label">Só no Grana (${R.extra.length})</div><p class="muted small">Estão lançados nesta fatura e não aparecem na do banco. Pode ser compra que o banco jogou para a próxima fatura, lançamento repetido ou um erro de leitura — confira antes de apagar.</p>
+      if (R.extra.length) h += `<div class="sec-label">Só no Grana (${R.extra.length})</div><p class="muted small">Estão lançados nesta fatura e não aparecem na do banco — lançamento repetido, pagamento importado como crédito ou compra que o banco jogou para a próxima fatura. Como a fatura do banco é a referência, a sugestão é apagar; troque para Próxima ou Manter se souber que é outro caso.</p>
         <div class="card flush">${R.extra.map((x, i) => `<div class="item-row aud-extra">${G.catBadge(G.cat(x.t.categoryId), 32)}
           <div class="item-main"><span class="tx-title">${G.esc(x.t.desc || G.cat(x.t.categoryId).name)}</span><small>${G.shortDate(x.t.date)} · ${G.money(x.t.amount, { force: true })}${x.t.type === 'income' ? ' · crédito' : ''}</small>
           <div class="seg">${[['keep', 'Manter'], ['move', 'Próxima'], ['del', 'Apagar']].map(([v, lb]) => `<button data-xi="${i}" data-v="${v}" class="${x.action === v ? 'on' : ''}">${lb}</button>`).join('')}</div></div></div>`).join('')}</div>`;
+      if (R.adjust) h += `<div class="sec-label">Diferença de total</div><p class="muted small">O total impresso na fatura (${G.money(bankTotal)}) é diferente da soma das linhas lidas (${G.money(linesSum)}). Pode ser uma linha que a leitura não pegou, juros ou saldo anterior. Para o Grana bater com o banco, a diferença entra como um lançamento de ajuste.</p>
+        <div class="card flush"><div class="item-row ${R.adjust.on ? '' : 'off'}"><input type="checkbox" data-adj ${R.adjust.on ? 'checked' : ''}>${G.catBadge(G.cat(R.adjust.amount > 0 ? 'tarifas' : 'reembolso'), 32)}
+          <div class="item-main"><span class="tx-title">Ajuste para o total da fatura</span><small>${R.adjust.amount > 0 ? 'despesa' : 'crédito'} · confira na fatura do que se trata</small></div>
+          <b class="${R.adjust.amount > 0 ? 'neg' : 'pos'}">${G.money(Math.abs(R.adjust.amount), { force: true })}</b></div></div>`;
       if (R.ok.length) h += `<details class="aud-ok"><summary>${G.icon('check', 16)} ${R.ok.length} lançamento${R.ok.length > 1 ? 's' : ''} conferem com o banco</summary>
         <div class="card flush">${R.ok.map((o) => `<div class="item-row">${G.catBadge(G.cat(o.t.categoryId), 28)}<div class="item-main"><span class="tx-title">${G.esc(G.baseName(o.t))}${o.t.installment ? ` (${o.t.installment.n}/${o.t.installment.total})` : ''}</span><small>banco: ${G.esc(o.line.desc)}</small></div><b>${G.money(o.t.amount, { force: true })}</b></div>`).join('')}</div></details>`;
       if (R.payments.length) h += `<p class="muted small aud-pay">${G.icon('info', 13)} ${R.payments.length === 1 ? 'O pagamento' : `${R.payments.length} pagamentos`} da fatura anterior (${G.money(G.sum(R.payments, (p) => p.amount))}) ${R.payments.length === 1 ? 'aparece' : 'aparecem'} na fatura do banco e não ${R.payments.length === 1 ? 'entra' : 'entram'} na conta das compras.</p>`;
@@ -238,6 +279,7 @@ Regras:
       G.$$('[data-di]', box).forEach((c) => (c.onchange = () => { R.diff[c.dataset.di].on = c.checked; re(); }));
       G.$$('[data-wi]', box).forEach((c) => (c.onchange = () => { R.wrong[c.dataset.wi].on = c.checked; re(); }));
       G.$$('[data-xi]', box).forEach((b) => (b.onclick = () => { R.extra[b.dataset.xi].action = b.dataset.v; re(); }));
+      const ad = box.querySelector('[data-adj]'); if (ad) ad.onchange = () => { R.adjust.on = ad.checked; re(); };
       G.$$('[data-mc]', box).forEach((b) => (b.onclick = () => {
         const m = R.missing[b.dataset.mc], kind = m.line.sign === 'credit' ? 'income' : 'expense';
         G.pickCat(kind, m.categoryId, (id) => {
@@ -252,9 +294,12 @@ Regras:
     el.querySelector('#auOk').onclick = () => {
       const n = count();
       G.snapshot();
+      // como o cartão estava: a conferência mexe em parcelas de outras faturas também, então guarda o cartão inteiro
+      const before = G.state.tx.filter((t) => t.accountId === a.id).map((t) => JSON.parse(JSON.stringify(t)));
+      const at = Date.now();
       apply(a, key, R);
       a.audited = a.audited || {};
-      a.audited[key] = { at: G.today(), bank: bankTotal };
+      a.audited[key] = { at: G.today(), bank: bankTotal, undo: { at, before } };
       G.save(); G.render(); s.close();
       G.toast(n ? `Fatura conferida: ${n} ajuste${n > 1 ? 's' : ''} aplicado${n > 1 ? 's' : ''}` : 'Fatura conferida', n ? { undo: true, icon: 'check' } : { icon: 'check' });
       setTimeout(() => G.openInvoice(a.id, key), 250);
@@ -276,6 +321,8 @@ Regras:
     list.forEach((x) => { x.invoice = G.addMonths(G.txInvoiceKey(a, x), k); x.date = G.dateInMonth(G.addMonths(G.monthKey(x.date), k), day); });
   }
   function apply(a, key, R) {
+    // importado que o banco confirmou deixa de ser "da importação": apagar o lote depois não desmancha a fatura conferida
+    for (const x of R.ok.concat(R.diff)) if (x.t.source === 'import') { x.t.source = 'audit'; delete x.t.importBatch; }
     for (const m of R.missing) {
       if (!m.on) continue;
       const l = m.line, date = l.date || G.invoiceClosing(a, key);
@@ -288,6 +335,10 @@ Regras:
             categoryId: m.categoryId, accountId: a.id, invoice: G.addMonths(key, off), installment: { group, n, total: l.inst.total }, source: 'audit' });
         }
       } else G.addTx({ type: 'expense', amount: l.amount, date, desc: l.desc, categoryId: m.categoryId, accountId: a.id, invoice: key, source: 'audit' });
+    }
+    if (R.adjust && R.adjust.on) {
+      const v = R.adjust.amount;
+      G.addTx({ type: v > 0 ? 'expense' : 'income', amount: Math.abs(v), date: G.invoiceClosing(a, key), desc: 'Ajuste para o total da fatura do banco', categoryId: v > 0 ? 'tarifas' : 'reembolso', accountId: a.id, invoice: key, source: 'audit' });
     }
     for (const d of R.diff) {
       if (!d.on) continue;
@@ -302,6 +353,18 @@ Regras:
       else if (x.action === 'del') G.state.tx = G.state.tx.filter((y) => y.id !== x.t.id);
     }
   }
+
+  // desfazer: o cartão volta a como estava antes da conferência. O que foi lançado nele DEPOIS fica.
+  G.undoAudit = async (accId, key) => {
+    const a = G.acc(accId), rec = ((a.audited || {})[key] || {}).undo;
+    if (!rec) return;
+    if (!(await G.confirm('Desfazer a conferência?', `A fatura de ${G.monthName(key)} e as parcelas que a conferência mexeu voltam a como estavam antes dela. Lançamentos feitos depois continuam.`, { ok: 'Desfazer' }))) return;
+    G.snapshot();
+    const later = G.state.tx.filter((t) => t.accountId === accId && (t.createdAt || 0) > rec.at && t.source !== 'audit');
+    G.state.tx = G.state.tx.filter((t) => t.accountId !== accId).concat(rec.before, later);
+    delete a.audited[key];
+    G.save(); G.render(); G.toast('Conferência desfeita', { undo: true });
+  };
 
   // para testes e para a tela: a comparação sozinha, sem tela
   G.auditReconcile = (accId, key, st) => reconcile(G.acc(accId), key, st);
