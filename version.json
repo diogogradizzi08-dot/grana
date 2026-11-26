@@ -1,1 +1,1 @@
-{"version": "1.5.1", "notes": "Fatura do banco vale: a conferência deixa o cartão com o total exato do banco, e a importação de cartão passa pela conferência"}
+{"version": "1.5.2", "notes": "Conferência da fatura: a IA relê quando a soma não bate com o total, e o total da fatura pode ser digitado"}

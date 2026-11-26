@@ -712,3 +712,12 @@ button.ccv:active { transform: scale(.985); }
 .aud-stamp .link { font-size: 12.5px; }
 .aud-keys { flex-wrap: wrap; }
 .btn.warn-btn { background: var(--warn); }
+.aud-total { display: flex; flex-direction: column; min-width: 0; }
+.aud-total span { display: flex; align-items: baseline; gap: 2px; font-weight: 800; font-size: 15px; }
+.aud-total input { width: 100%; min-width: 0; border: 0; border-bottom: 1.5px dashed var(--brand); background: none; color: var(--text); font: inherit; padding: 0 0 2px; }
+.aud-read { grid-column: 1 / -1; margin: 0; line-height: 1.5; }
+.aud-sum { grid-template-columns: 1fr 1fr; }
+.aud-total { grid-column: 1 / -1; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.aud-total span { font-size: 22px; }
+.aud-read svg { display: inline; vertical-align: -2px; }
+.aud-read b { white-space: normal; font-size: inherit; overflow: visible; }

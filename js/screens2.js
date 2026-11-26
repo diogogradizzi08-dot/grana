@@ -612,13 +612,15 @@
   G.parseCSV = (text) => parseCSV(text);
   function parseOFX(text) {
     const out = [];
+    // o total da fatura: no OFX de cartão é o saldo do extrato (LEDGERBAL/BALAMT)
+    const bal = text.match(/<LEDGERBAL>[\s\S]*?<BALAMT>([^<\r\n]*)/i);
+    if (bal) out.total = Math.abs(G.parseMoney(bal[1]));
     const blocks = text.split(/<STMTTRN>/i).slice(1);
     for (const b of blocks) {
       const tag = (t) => { const m = b.match(new RegExp('<' + t + '>([^<\\r\\n]*)', 'i')); return m ? m[1].trim() : ''; };
-      const amt = parseFloat(tag('TRNAMT').replace(',', '.'));
-      const d = tag('DTPOSTED');
-      if (!d || isNaN(amt)) continue;
-      out.push({ date: d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8), amount: Math.round(amt * 100), desc: (tag('MEMO') || tag('NAME') || 'Lançamento').replace(/\s+/g, ' '), fitid: tag('FITID') });
+      const raw = tag('TRNAMT'), d = tag('DTPOSTED');
+      if (!d || !/\d/.test(raw)) continue;
+      out.push({ date: d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8), amount: Math.abs(G.parseMoney(raw)) * (raw.includes('-') ? -1 : 1), desc: (tag('MEMO') || tag('NAME') || 'Lançamento').replace(/\s+/g, ' '), fitid: tag('FITID') });
     }
     return out;
   }
@@ -629,7 +631,10 @@
     const split = (l) => { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map((x) => x.trim()); };
     const head = split(lines[0]).map((h) => G.norm(h));
     const find = (re) => head.findIndex((h) => re.test(h));
-    let di = find(/data|date/), vi = find(/valor|amount|quantia|montante/), ti = find(/descri|historico|lancamento|title|memo|estabelecimento/);
+    let di = find(/data|date/), ti = find(/descri|historico|lancamento|title|memo|estabelecimento/);
+    let vi = head.findIndex((h) => /valor|amount|quantia|montante/.test(h) && /r\$|brl|reais/.test(h));
+    if (vi < 0) vi = head.findIndex((h) => /valor|amount|quantia|montante/.test(h) && !/us\$|usd|dolar|dólar|moeda/.test(h));
+    if (vi < 0) vi = find(/valor|amount|quantia|montante/);
     const start = di >= 0 ? 1 : 0;
     if (di < 0) { di = 0; vi = 2; ti = 1; }
     const out = [];
@@ -641,8 +646,11 @@
       if (m) date = (m[3].length === 2 ? '20' + m[3] : m[3]) + '-' + m[2] + '-' + m[1];
       else if ((m = ds.match(/(\d{4})-(\d{2})-(\d{2})/))) date = m[0];
       const raw = (c[vi] || '').replace(/R\$\s?/, '');
-      // "1.234,56" (BR) ou "1234.56" (exportação em inglês)
-      const amount = /,\d{1,2}$/.test(raw.trim()) ? Math.abs(G.parseMoney(raw)) * (raw.includes('-') ? -1 : 1) : Math.round(parseFloat(raw) * 100);
+      // "1.234,56" (BR), "1,234.56" ou "1234.56" (exportação em inglês)
+      const amount = Math.abs(G.parseMoney(raw)) * (raw.includes('-') ? -1 : 1);
+      const desc0 = G.norm(c[ti] || '');
+      // a linha de total/saldo do arquivo não é um lançamento: guarda como total
+      if (/^(total|saldo|valor total)( da fatura| a pagar| atual| final)?$/.test(desc0.trim())) { if (/total/.test(desc0)) out.total = Math.abs(amount); continue; }
       if (!date || !amount || isNaN(amount)) continue;
       out.push({ date, amount, desc: (c[ti] || 'Lançamento').replace(/\s+/g, ' ') });
     }

@@ -55,7 +55,8 @@
 
   async function run(a, key, read) {
     const busy = G.sheet(`<div class="scan-busy"><div class="scan-anim">${G.icon('scan', 46)}<i></i></div>
-      <h3 class="sheet-title">Lendo a fatura…</h3><p class="muted">Separando cada lançamento. Leva alguns segundos.</p></div>`);
+      <h3 class="sheet-title" id="auBusyT">Lendo a fatura…</h3><p class="muted" id="auBusyS">Separando cada lançamento. Leva alguns segundos.</p></div>`);
+    busyMsg = (t, sub) => { const x = busy.el.querySelector('#auBusyT'), y = busy.el.querySelector('#auBusyS'); if (x) x.textContent = t; if (y) y.textContent = sub; };
     try {
       const st = await read();
       busy.close();
@@ -68,6 +69,8 @@
         <div class="row-btns"><button class="btn ghost" data-close>Fechar</button><button class="btn primary" id="again">Tentar de novo</button></div></div>`).el.querySelector('#again').onclick = () => { G.closeTopSheet(); G.openAudit(a.id, key); };
     }
   }
+
+  let busyMsg = () => {};
 
   // ---------- leitura ----------
   function prompt(a, key) {
@@ -91,7 +94,18 @@ Regras:
 - A fatura costuma mostrar só dia e mês: deduza o ano pela data de fechamento; compra de dezembro numa fatura que fecha em janeiro é do ano anterior. Parcela usa a data da compra original que a fatura mostra.
 - installment: só quando a linha mostra a parcela. n = parcela atual, total = número de parcelas.
 - category: um id de DESPESA desta lista: ${exp}. Taxas e juros = tarifas.
-- Valores em número com ponto decimal (12.5), nunca texto. Não invente linhas.`;
+- Valores em número com ponto decimal (12.5), nunca texto. Não invente linhas.
+- CONFIRA antes de responder: a soma das compras e taxas, menos os créditos, deve chegar ao total da fatura (descontado o saldo anterior e o pagamento, se a fatura os mostrar). Se não chegar, volte às páginas e procure o que faltou: cartão adicional, compras internacionais, IOF, parcelas, anuidade, juros.`;
+  }
+  // segunda leitura: só o que a primeira deixou passar
+  function promptMissing(a, key, found, total, sum) {
+    const list = found.map((x) => `${x.date || '?'} | ${x.desc} | ${(x.amount / 100).toFixed(2)}${x.sign === 'credit' ? ' (crédito)' : ''}`).join('\n');
+    return prompt(a, key) + `
+
+ATENÇÃO — SEGUNDA LEITURA. Numa primeira leitura destes mesmos arquivos foram encontrados os lançamentos abaixo, somando R$ ${(sum / 100).toFixed(2)}, mas o total da fatura é R$ ${(total / 100).toFixed(2)} (faltam R$ ${((total - sum) / 100).toFixed(2)}).
+Releia TODAS as páginas com atenção e devolva no mesmo formato SOMENTE os lançamentos desta fatura que NÃO estão nesta lista (se houver dois lançamentos iguais na fatura e só um na lista, devolva o outro). Inclua também "explain": uma frase curta em português dizendo o que explica a diferença (ex.: "saldo anterior não pago de R$ 300,00", "juros do rotativo").
+Lista já encontrada:
+${list}`;
   }
 
   async function readWithAi(a, key, files) {
@@ -101,8 +115,9 @@ Regras:
       else parts.push({ mime: 'image/jpeg', data: (await G.shrinkImage(f, 2000)).base64 });
     }
     const r = await G.geminiJSON(prompt(a, key), parts);
-    const cents = (v) => Math.round(Math.abs(Number(v) || 0) * 100);
-    const items = (r.items || []).map((x) => {
+    // número que vier como texto ("10.168,00") também vale
+    const cents = (v) => (typeof v === 'number' ? Math.round(Math.abs(v) * 100) : Math.abs(G.parseMoney(String(v || ''))));
+    const norm = (list) => (list || []).map((x) => {
       const type = ['purchase', 'fee', 'credit', 'payment'].includes(x.type) ? x.type : 'purchase';
       let inst = x.installment && Number(x.installment.total) > 1 ? { n: Number(x.installment.n) || 1, total: Number(x.installment.total) } : null;
       if (!inst) inst = instOf(x.desc);
@@ -110,7 +125,22 @@ Regras:
         sign: type === 'payment' ? 'payment' : type === 'credit' ? 'credit' : 'charge', fee: type === 'fee', inst,
         category: G.cats('expense').some((c) => c.id === x.category) ? x.category : null };
     }).filter((x) => x.amount > 0);
-    return { items, total: r.total != null ? cents(r.total) : null, due: /^\d{4}-\d{2}-\d{2}$/.test(r.dueDate || '') ? r.dueDate : null, source: 'ai' };
+    const items = norm(r.items);
+    const total = r.total != null && cents(r.total) > 0 ? cents(r.total) : null;
+    const sumOf = (list) => G.sum(list.filter((x) => x.sign === 'charge'), (x) => x.amount) - G.sum(list.filter((x) => x.sign === 'credit'), (x) => x.amount);
+    let explain = null, passes = 1;
+    // a soma não chegou no total impresso: a IA relê procurando só o que faltou (até duas vezes)
+    for (let i = 0; i < 2 && total != null && Math.abs(total - sumOf(items)) > 100; i++) {
+      busyMsg('Conferindo a leitura…', `As linhas somam ${G.money(sumOf(items), { force: true })} e a fatura diz ${G.money(total, { force: true })}. Relendo para achar o que faltou.`);
+      let r2;
+      try { r2 = await G.geminiJSON(promptMissing(a, key, items, total, sumOf(items)), parts); } catch (e) { break; }
+      passes++;
+      if (r2.explain) explain = String(r2.explain);
+      const more = norm(r2.items).filter((x) => x.sign !== 'payment');
+      if (!more.length) break;
+      items.push(...more.map((x) => ({ ...x, second: true })));
+    }
+    return { items, total, explain, passes, due: /^\d{4}-\d{2}-\d{2}$/.test(r.dueDate || '') ? r.dueDate : null, source: 'ai' };
   }
 
   async function readFile(file) {
@@ -128,7 +158,7 @@ Regras:
       return { date: r.date, desc: pretty(cleanDesc(r.desc)) || 'Lançamento', amount: Math.abs(r.amount), sign: charge ? 'charge' : pay ? 'payment' : 'credit',
         fee: /iof|anuidade|juros|encargo|multa|tarifa/i.test(G.norm(r.desc)), inst: instOf(r.desc), category: null };
     }).filter((x) => x.amount > 0);
-    return { items, total: null, due: null, source: 'file' };
+    return { items, total: rows.total != null ? rows.total : null, due: null, source: 'file' };
   }
   function instOf(desc) {
     const m = String(desc || '').match(INST_RX);
@@ -200,9 +230,11 @@ Regras:
   function review(a, key, askedKey, st) {
     const R = reconcile(a, key, st);
     const linesSum = G.sum(st.items.filter((x) => x.sign === 'charge'), (x) => x.amount) - G.sum(st.items.filter((x) => x.sign === 'credit'), (x) => x.amount);
-    const bankTotal = st.total != null ? st.total : linesSum;
-    // o total impresso na fatura manda; se as linhas lidas não chegam nele, a diferença entra como ajuste
-    R.adjust = st.total != null && st.total !== linesSum ? { amount: st.total - linesSum, on: true } : null;
+    // o total impresso na fatura manda (a pessoa pode corrigir o número); se as linhas lidas não chegam nele,
+    // a diferença entra como ajuste — a fatura do Grana nunca fica com outro total que o do banco
+    let bankTotal = st.total != null ? st.total : linesSum;
+    const setAdjust = () => { R.adjust = bankTotal !== linesSum ? { amount: bankTotal - linesSum, on: R.adjust ? R.adjust.on : true } : null; };
+    R.adjust = null; setAdjust();
     const s = G.sheet(`<div class="add-head"><button class="icon-btn" data-close>${G.icon('x')}</button><h3 class="sheet-title" style="margin:0">Conferir fatura</h3><span style="width:40px"></span></div>
       <div class="sec-label">Qual fatura do ${G.esc(a.name)} é esta?</div>
       <div class="chips aud-keys">${[-1, 0, 1].map((i) => G.addMonths(key, i)).map((k) => `<button class="chip ${k === key ? 'on' : ''}" data-ak="${k}">${G.cap(G.monthAbbr(k))} · vence ${G.shortDate(G.invoiceDue(a, k))}</button>`).join('')}</div>
@@ -230,12 +262,16 @@ Regras:
     const paintSum = () => {
       const now = R.inv.total, fut = after(), gap = bankTotal - now, gapAfter = bankTotal - fut;
       el.querySelector('#auSum').innerHTML = `<div class="card aud-sum">
-        <div><small>Fatura do banco</small><b>${G.money(bankTotal)}</b></div>
+        <label class="aud-total"><small>Total da fatura no banco</small><span>R$ <input id="auTotal" inputmode="decimal" value="${(bankTotal / 100).toFixed(2).replace('.', ',')}"></span></label>
         <div><small>No Grana hoje</small><b>${G.money(now)}</b></div>
         <div class="aud-gap ${gap ? 'bad' : 'good'}"><small>Diferença</small><b>${gap ? G.money(gap, { force: true }) : 'nenhuma'}</b></div>
         ${count() ? `<div class="aud-after ${gapAfter ? 'bad' : 'good'}">${G.icon(gapAfter ? 'alert' : 'check', 16)}<span>Com os ajustes marcados: <b>${G.money(fut)}</b>${gapAfter ? ` — ainda faltam ${G.money(Math.abs(gapAfter), { force: true })} para bater` : ' — bate com o banco'}</span></div>` : ''}
         <div class="aud-counts"><span class="pill ok">${R.ok.length} conferem</span>${R.missing.length ? `<span class="pill late">${R.missing.length} faltam</span>` : ''}${R.diff.length ? `<span class="pill due">${R.diff.length} com valor diferente</span>` : ''}${R.wrong.length ? `<span class="pill due">${R.wrong.length} em outra fatura</span>` : ''}${R.extra.length ? `<span class="pill">${R.extra.length} só no Grana</span>` : ''}</div>
-        ${st.total == null ? '<p class="muted small">O arquivo não traz o total: o total do banco é a soma das linhas.</p>' : ''}</div>`;
+        <p class="muted small aud-read">${st.items.filter((x) => x.sign !== 'payment').length} linhas lidas somam <b>${G.money(linesSum, { force: true })}</b>${st.passes > 1 ? ` (a IA releu a fatura ${st.passes - 1}x procurando o que faltava)` : ''}.
+          ${st.total == null ? 'O arquivo não traz o total: <b>digite acima o total impresso na fatura</b> para o Grana fechar com ele.' : bankTotal === linesSum ? 'Batem com o total da fatura.' : `Faltam ${G.money(Math.abs(bankTotal - linesSum), { force: true })} para o total — veja "Diferença de total" abaixo.`}
+          ${st.explain ? `<br>${G.icon('sparkles', 12)} A IA diz: ${G.esc(st.explain)}` : ''}</p></div>`;
+      const ti = el.querySelector('#auTotal');
+      ti.onchange = () => { const v = Math.abs(G.parseMoney(ti.value)); if (!v) return; bankTotal = v; setAdjust(); paintSum(); paintList(); };
       const n = count(), b = el.querySelector('#auOk');
       b.textContent = n ? `Aplicar ${n} ajuste${n > 1 ? 's' : ''}${gapAfter ? ' (não vai bater)' : ''}` : 'Concluir conferência';
       b.classList.toggle('warn-btn', !!gapAfter);
@@ -264,13 +300,15 @@ Regras:
         <div class="card flush">${R.extra.map((x, i) => `<div class="item-row aud-extra">${G.catBadge(G.cat(x.t.categoryId), 32)}
           <div class="item-main"><span class="tx-title">${G.esc(x.t.desc || G.cat(x.t.categoryId).name)}</span><small>${G.shortDate(x.t.date)} · ${G.money(x.t.amount, { force: true })}${x.t.type === 'income' ? ' · crédito' : ''}</small>
           <div class="seg">${[['keep', 'Manter'], ['move', 'Próxima'], ['del', 'Apagar']].map(([v, lb]) => `<button data-xi="${i}" data-v="${v}" class="${x.action === v ? 'on' : ''}">${lb}</button>`).join('')}</div></div></div>`).join('')}</div>`;
-      if (R.adjust) h += `<div class="sec-label">Diferença de total</div><p class="muted small">O total impresso na fatura (${G.money(bankTotal)}) é diferente da soma das linhas lidas (${G.money(linesSum)}). Pode ser uma linha que a leitura não pegou, juros ou saldo anterior. Para o Grana bater com o banco, a diferença entra como um lançamento de ajuste.</p>
+      if (R.adjust) h += `<div class="sec-label">Diferença de total</div><p class="muted small">O total da fatura (${G.money(bankTotal, { force: true })}) é diferente da soma das linhas lidas (${G.money(linesSum, { force: true })}). Pode ser uma linha que a leitura não pegou, saldo anterior não pago ou juros. Para o Grana bater com o banco, a diferença entra como um lançamento de ajuste — depois, se achar na fatura o que é, edite o nome e a categoria dele.</p>
         <div class="card flush"><div class="item-row ${R.adjust.on ? '' : 'off'}"><input type="checkbox" data-adj ${R.adjust.on ? 'checked' : ''}>${G.catBadge(G.cat(R.adjust.amount > 0 ? 'tarifas' : 'reembolso'), 32)}
           <div class="item-main"><span class="tx-title">Ajuste para o total da fatura</span><small>${R.adjust.amount > 0 ? 'despesa' : 'crédito'} · confira na fatura do que se trata</small></div>
           <b class="${R.adjust.amount > 0 ? 'neg' : 'pos'}">${G.money(Math.abs(R.adjust.amount), { force: true })}</b></div></div>`;
       if (R.ok.length) h += `<details class="aud-ok"><summary>${G.icon('check', 16)} ${R.ok.length} lançamento${R.ok.length > 1 ? 's' : ''} conferem com o banco</summary>
         <div class="card flush">${R.ok.map((o) => `<div class="item-row">${G.catBadge(G.cat(o.t.categoryId), 28)}<div class="item-main"><span class="tx-title">${G.esc(G.baseName(o.t))}${o.t.installment ? ` (${o.t.installment.n}/${o.t.installment.total})` : ''}</span><small>banco: ${G.esc(o.line.desc)}</small></div><b>${G.money(o.t.amount, { force: true })}</b></div>`).join('')}</div></details>`;
-      if (R.payments.length) h += `<p class="muted small aud-pay">${G.icon('info', 13)} ${R.payments.length === 1 ? 'O pagamento' : `${R.payments.length} pagamentos`} da fatura anterior (${G.money(G.sum(R.payments, (p) => p.amount))}) ${R.payments.length === 1 ? 'aparece' : 'aparecem'} na fatura do banco e não ${R.payments.length === 1 ? 'entra' : 'entram'} na conta das compras.</p>`;
+      if (R.payments.length) h += `<div class="sec-label">Ignorados: pagamento da fatura anterior (${R.payments.length})</div><p class="muted small">Não entram na conta das compras. Se algum NÃO for pagamento (é um estorno ou crédito desta fatura), toque em "é crédito".</p>
+        <div class="card flush">${R.payments.map((p) => `<div class="item-row">${G.icon('info', 18)}<div class="item-main"><span class="tx-title">${G.esc(p.desc)}</span><small>${p.date ? G.shortDate(p.date) : ''}</small></div>
+          <b>${G.money(p.amount, { force: true })}</b><button class="btn sm ghost" data-payfix="${st.items.indexOf(p)}">é crédito</button></div>`).join('')}</div>`;
       if (!R.missing.length && !R.diff.length && !R.wrong.length && !R.extra.length) h += `<div class="card"><div class="empty small">${G.icon('check', 30)}<p>Tudo confere: cada lançamento do banco está no Grana, com o mesmo valor.</p></div></div>`;
       box.innerHTML = h;
       const re = () => { paintList(); paintSum(); };
@@ -280,6 +318,7 @@ Regras:
       G.$$('[data-wi]', box).forEach((c) => (c.onchange = () => { R.wrong[c.dataset.wi].on = c.checked; re(); }));
       G.$$('[data-xi]', box).forEach((b) => (b.onclick = () => { R.extra[b.dataset.xi].action = b.dataset.v; re(); }));
       const ad = box.querySelector('[data-adj]'); if (ad) ad.onchange = () => { R.adjust.on = ad.checked; re(); };
+      G.$$('[data-payfix]', box).forEach((b) => (b.onclick = () => { st.items[b.dataset.payfix].sign = 'credit'; if (st.total == null) st.total = bankTotal; s.close(); setTimeout(() => review(a, key, askedKey, st), 220); }));
       G.$$('[data-mc]', box).forEach((b) => (b.onclick = () => {
         const m = R.missing[b.dataset.mc], kind = m.line.sign === 'credit' ? 'income' : 'expense';
         G.pickCat(kind, m.categoryId, (id) => {
