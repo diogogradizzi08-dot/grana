@@ -39,6 +39,31 @@
     }
     return b;
   };
+  // ---------- lançamento repetido ----------
+  // Outro lançamento com TUDO igual: tipo, valor, data, conta (e destino), descrição e categoria —
+  // no cartão, também a mesma fatura. É o rastro de um toque duplo, de uma nota lida duas vezes
+  // ou de algo lançado no celular e de novo no tablet. Igual em tudo não quer dizer repetido
+  // (dois cafés no mesmo dia), por isso o app pergunta em vez de bloquear.
+  G.findTwin = (t, { ignoreCategory = false } = {}) => {
+    const acc = G.acc(t.accountId), credit = acc.type === 'credit' && t.type === 'expense';
+    const name = (x) => G.norm((x.desc || (x.type === 'transfer' ? '' : G.cat(x.categoryId).name)).trim());
+    const nm = name(t), key = credit ? G.txInvoiceKey(acc, t) : null;
+    return G.state.tx.find((x) => x.id !== t.id && x.type === t.type && x.amount === t.amount && x.date === t.date
+      && x.accountId === t.accountId && (x.toAccountId || null) === (t.toAccountId || null)
+      && (ignoreCategory || (x.categoryId || null) === (t.categoryId || null))
+      && name(x) === nm && (!credit || G.txInvoiceKey(acc, x) === key)) || null;
+  };
+  // a pergunta: mostra o que já existe e quando foi lançado, para a pessoa decidir
+  G.confirmTwin = (twin) => {
+    const when = twin.createdAt ? new Date(twin.createdAt) : null;
+    const at = when ? `${when.toLocaleDateString('pt-BR')} às ${when.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : null;
+    return G.confirm('Possível lançamento repetido',
+      `Já existe um lançamento com o <b>mesmo valor, data, descrição, categoria e conta</b>:</p>
+      <div class="card flush twin-card">${G.txRow(twin)}</div>
+      <p class="muted small">${at ? `Lançado em ${at}. ` : ''}Se for outro gasto igual (dois cafés no mesmo dia, por exemplo), pode lançar. Se for repetição, cancele.`,
+      { ok: 'Lançar mesmo assim' });
+  };
+
   // ---------- disponível × investido ----------
   // Cada conta (menos cartão) tem uma finalidade: 'liquid' (dia a dia — paga as despesas) ou
   // 'invest' (poupança, reserva, CDB…). Só o dia a dia entra no saldo disponível, na previsão e

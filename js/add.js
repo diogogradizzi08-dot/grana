@@ -371,6 +371,11 @@
       saving = true;
       const dup = sameExisting();
       if (dup && !(await G.confirm('Essa compra já está lançada?', `Já existe <b>${G.esc(G.baseName(dup[0]))}</b> em ${dup[0].installment.total}x de ${G.money(dup[0].amount)} neste ${isCredit() ? 'cartão' : 'conta'}, com parcelas nas mesmas faturas. Lançar de novo vai repetir as parcelas.`, { ok: 'Lançar mesmo assim' }))) { saving = false; return; }
+      // lançamento avulso com tudo igual a um que já existe: pergunta antes de repetir
+      if (!isEdit && installments < 2) {
+        const twin = G.findTwin({ ...f, desc: desc.value.trim(), toAccountId: f.type === 'transfer' ? f.toAccountId : null, categoryId: f.type === 'transfer' ? null : f.categoryId });
+        if (twin && !(await G.confirmTwin(twin))) { saving = false; return; }
+      }
       persist(); after();
     };
     $('#save').onclick = () => guarded(() => s.close());

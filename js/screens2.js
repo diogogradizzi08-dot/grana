@@ -213,7 +213,8 @@
       <div class="inv-facts"><span><small>Compras</small><b>${single.length}</b></span><span><small>Parcelas</small><b>${parc.length}</b></span><span><small>Pago</small><b>${G.money(inv.paid)}</b></span><span><small>Falta</small><b class="${inv.left ? 'neg' : ''}">${G.money(inv.left)}</b></span></div>
       ${inv.left > 0 ? `<button class="btn ${inv.status === 'open' ? 'ghost' : 'primary'} big wide-btn" id="pay">${G.icon('check', 18)} ${inv.status === 'open' ? 'Antecipar pagamento de ' : 'Pagar '}${G.money(inv.left)}</button>`
         : inv.status === 'paid' ? `<div class="inv-paid">${G.icon('check', 18)} Fatura paga${inv.paid > inv.total ? ` · pago a mais ${G.money(inv.paid - inv.total)}` : ''}</div>` : ''}
-      <button class="btn ghost wide-btn" id="addHere">${G.icon('plus', 18)} Lançar compra nesta fatura</button>
+      <div class="row-btns inv-tools"><button class="btn ghost" id="addHere">${G.icon('plus', 18)} Nova compra</button><button class="btn ghost" id="audit">${G.icon('scan', 18)} Conferir fatura</button></div>
+      ${(a.audited || {})[key] ? `<div class="aud-stamp">${G.icon('check', 15)} Conferida com a fatura do banco em ${G.shortDate(a.audited[key].at)}${a.audited[key].bank != null ? ` · banco ${G.money(a.audited[key].bank)}` : ''}</div>` : ''}
       <div class="sec-label">Faturas</div>
       <div class="inv-strip">${strip.map(({ k, inv: x }) => `<button data-k="${k}" class="${k === key ? 'on' : ''} st-${x.status}"><span class="bar"><i style="height:${Math.max(4, (x.total / max) * 100)}%"></i></span>
         <b>${x.total > 0 ? G.moneyShort(x.total) : '—'}</b><small>${G.cap(G.monthAbbr(k))}</small><em>${x.status === 'paid' ? 'paga' : k === cur ? 'atual' : x.status === 'open' ? '' : x.label}</em></button>`).join('')}</div>
@@ -228,6 +229,7 @@
     s.el.querySelector('#ed').onclick = () => { s.close(); G.editAccount(a); };
     G.bindDupBanner(s.el, () => s.close());
     s.el.querySelector('#addHere').onclick = () => { s.close(); setTimeout(() => G.openAdd({ type: 'expense', preset: { accountId: accId, invoice: key } }), 200); };
+    s.el.querySelector('#audit').onclick = () => { s.close(); setTimeout(() => G.openAudit(accId, key), 200); };
     const pay = s.el.querySelector('#pay');
     // o pagamento leva a fatura gravada: não depende mais da data cair "perto" do vencimento
     if (pay) pay.onclick = () => { s.close(); G.openAdd({ type: 'transfer', preset: { amount: inv.left, toAccountId: accId, payInvoice: key, desc: `Fatura ${a.name} ${G.monthName(key, false)}`, accountId: (G.activeAccounts().find((x) => x.type === 'checking') || {}).id, date: G.today() } }); };
@@ -566,7 +568,8 @@
     root.innerHTML = `<header class="topbar"><a href="#more" class="icon-btn">${G.icon('left')}</a><h1>Importar extrato</h1></header>
       <div class="card"><p>Baixe o extrato no app ou site do seu banco em <b>OFX</b> (o melhor, quase todo banco oferece) ou <b>CSV</b> e escolha o arquivo aqui. O Grana classifica cada linha sozinho e ignora o que já foi lançado.</p>
         <label class="btn primary big wide-btn">${G.icon('upload', 20)} Escolher arquivo OFX ou CSV<input type="file" accept=".ofx,.csv,.txt,.qfx" hidden id="imp"></label>
-        <p class="muted small">Também dá para importar a fatura do cartão em OFX — escolha a conta do cartão na próxima tela.</p></div>`;
+        <p class="muted small">Também dá para importar a fatura do cartão em OFX — escolha a conta do cartão na próxima tela.</p>
+        <p class="muted small">Para <b>conferir</b> uma fatura do cartão (PDF, foto ou OFX) contra o que já está lançado, abra a fatura em Contas e cartões e toque em <b>Conferir fatura</b>.</p></div>`;
     root.querySelector('#imp').onchange = async (e) => {
       const file = e.target.files[0]; if (!file) return;
       const buf = await file.arrayBuffer();
@@ -577,6 +580,8 @@
       reviewImport(rows);
     };
   };
+  G.parseOFX = (text) => parseOFX(text);
+  G.parseCSV = (text) => parseCSV(text);
   function parseOFX(text) {
     const out = [];
     const blocks = text.split(/<STMTTRN>/i).slice(1);
@@ -609,7 +614,7 @@
       else if ((m = ds.match(/(\d{4})-(\d{2})-(\d{2})/))) date = m[0];
       const raw = (c[vi] || '').replace(/R\$\s?/, '');
       // "1.234,56" (BR) ou "1234.56" (exportação em inglês)
-      const amount = /,\d{1,2}$/.test(raw.trim()) ? G.parseMoney(raw) * (raw.includes('-') ? -1 : 1) : Math.round(parseFloat(raw) * 100);
+      const amount = /,\d{1,2}$/.test(raw.trim()) ? Math.abs(G.parseMoney(raw)) * (raw.includes('-') ? -1 : 1) : Math.round(parseFloat(raw) * 100);
       if (!date || !amount || isNaN(amount)) continue;
       out.push({ date, amount, desc: (c[ti] || 'Lançamento').replace(/\s+/g, ' ') });
     }

@@ -63,6 +63,8 @@
     }
   }
 
+  G.fileToBase64 = (file) => fileToBase64(file);
+  G.shrinkImage = (file, max) => shrinkImage(file, max);
   function fileToBase64(file) {
     return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(r.error); r.readAsDataURL(file); });
   }
@@ -118,7 +120,10 @@ Regras:
 - Se um campo não existir, use null. Não invente itens.`;
   }
 
-  async function readWithGemini(base64, mime, hint) {
+  function readWithGemini(base64, mime, hint) { return G.geminiJSON(prompt(hint), [{ mime, data: base64 }]); }
+
+  // uma pergunta à IA com um ou mais arquivos (páginas de uma fatura), resposta em JSON
+  G.geminiJSON = async (text, files) => {
     const key = G.cleanKey(G.state.settings.geminiKey);
     const models = [...new Set(G.state.settings.aiModel ? [G.state.settings.aiModel, ...MODELS] : MODELS)];
     let lastErr, listed = false;
@@ -128,7 +133,7 @@ Regras:
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt(hint) }, { inline_data: { mime_type: mime, data: base64 } }] }],
+          contents: [{ role: 'user', parts: [{ text }, ...files.map((f) => ({ inline_data: { mime_type: f.mime, data: f.data } }))] }],
           generationConfig: { temperature: 0, responseMimeType: 'application/json' },
         }),
       }).catch(() => { throw new Error('Sem internet? A leitura com IA precisa de conexão.'); });
@@ -149,7 +154,7 @@ Regras:
       try { const r = JSON.parse(json); G.state.settings.aiModel = model; return r; } catch (e) { lastErr = new Error('A IA respondeu num formato inesperado. Tente outra foto.'); }
     }
     throw lastErr || new Error('Não foi possível usar a IA.');
-  }
+  };
 
   // limpa o que vem junto ao colar (espaços, quebras de linha, aspas, caracteres invisíveis)
   G.cleanKey = (k) => String(k || '').replace(/[\s\u200B-\u200D\uFEFF"'`]/g, '');
@@ -491,11 +496,14 @@ Regras:
     G.$$('#rvStatus button', el).forEach((b) => (b.onclick = () => { billPaid = b.dataset.s === 'paid'; paintStatus(); }));
     paintStatus();
     G.$$('#rvMode button', el).forEach((b) => (b.onclick = () => { mode = b.dataset.m; G.$$('#rvMode button', el).forEach((x) => x.classList.toggle('on', x === b)); }));
-    el.querySelector('#rvSave').onclick = () => {
+    el.querySelector('#rvSave').onclick = async () => {
       const merchant = el.querySelector('#rvMerchant').value.trim() || d.merchant;
       const due = el.querySelector('#rvDate').value || d.date;
       const isBill = d.docType === 'bill';
       const date = isBill && billPaid ? (el.querySelector('#rvPaid').value || G.today()) : due;
+      // a mesma nota lida duas vezes: mesmo valor, data, estabelecimento e conta
+      const twin = G.findTwin({ type: d.kind, amount: G.sum(d.items, (i) => i.amount) - (d.discount || 0), date, desc: merchant, accountId }, { ignoreCategory: true });
+      if (twin && !(await G.confirmTwin(twin))) return;
       const status = isBill ? (billPaid ? { due } : { pending: true, due }) : {};
       if (d.discount) d.items.push({ name: 'Desconto', qty: 1, amount: -d.discount, categoryId: d.items[0] ? d.items[0].categoryId : 'outros' });
       const groups = {};

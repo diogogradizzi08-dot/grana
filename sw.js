@@ -1,10 +1,10 @@
 /* Grana — funciona sem internet: guarda os arquivos do app no aparelho.
    Ao publicar uma versão nova, aumente VERSION para os aparelhos atualizarem. */
-const VERSION = 'grana-v16';
+const VERSION = 'grana-v17';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
   './js/util.js', './js/icons.js', './js/catalog.js', './js/store.js', './js/finance.js', './js/charts.js',
-  './js/ui.js', './js/add.js', './js/scan.js', './js/screens.js', './js/screens2.js', './js/app.js',
+  './js/ui.js', './js/add.js', './js/scan.js', './js/audit.js', './js/screens.js', './js/screens2.js', './js/app.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
 ];
 self.addEventListener('install', (e) => {
