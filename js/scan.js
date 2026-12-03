@@ -123,7 +123,7 @@ Regras:
   function readWithGemini(base64, mime, hint) { return G.geminiJSON(prompt(hint), [{ mime, data: base64 }]); }
 
   // uma pergunta à IA com um ou mais arquivos (páginas de uma fatura), resposta em JSON
-  G.geminiJSON = async (text, files) => {
+  G.geminiJSON = async (ask, files) => {
     const key = G.cleanKey(G.state.settings.geminiKey);
     const models = [...new Set(G.state.settings.aiModel ? [G.state.settings.aiModel, ...MODELS] : MODELS)];
     let lastErr, listed = false;
@@ -133,7 +133,7 @@ Regras:
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text }, ...files.map((f) => ({ inline_data: { mime_type: f.mime, data: f.data } }))] }],
+          contents: [{ role: 'user', parts: [{ text: ask }, ...files.map((f) => ({ inline_data: { mime_type: f.mime, data: f.data } }))] }],
           generationConfig: { temperature: 0, responseMimeType: 'application/json' },
         }),
       }).catch(() => { throw new Error('Sem internet? A leitura com IA precisa de conexão.'); });

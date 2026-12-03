@@ -764,7 +764,7 @@ ${list}`;
       || (byBank[0] || {}).id || (ai ? (accs.find((a) => (a.type === 'credit') === ai.card) || {}).id : null) || (accs[0] || {}).id;
     G.view.importAcc = null;
     const aiLine = !ai ? '' : `<div class="imp-read ${ai.gap != null && Math.abs(ai.gap) > 100 ? 'off' : ''}">${G.icon(ai.gap != null && Math.abs(ai.gap) <= 100 ? 'check' : 'info', 16)}<span>
-      A IA leu <b>${rows.length} lançamentos</b>${ai.bank ? ` do ${G.esc(ai.bank)}` : ''}${ai.passes > 1 ? ` (releu ${ai.passes - 1}x para conferir)` : ''}.
+      A IA leu <b>${rows.length} lançamento${rows.length === 1 ? "" : "s"}</b>${ai.bank ? ` do ${G.esc(ai.bank)}` : ''}${ai.passes > 1 ? ` (releu ${ai.passes - 1}x para conferir)` : ''}.
       ${ai.card ? (rows.total ? ` Total da fatura: <b>${G.money(rows.total)}</b>.` : '')
         : ai.open != null && ai.close != null ? ` Saldo de ${G.money(ai.open)} para ${G.money(ai.close)}.` : ''}
       ${ai.gap == null ? ' O documento não mostra saldo para conferir a soma — revise as linhas.' : Math.abs(ai.gap) <= 100 ? ' <b>A soma confere com o documento.</b>' : ` <b>A soma não fecha: diferença de ${G.money(Math.abs(ai.gap))}</b> (${ai.gap > 0 ? (ai.card ? 'faltam compras' : 'falta entrada') : (ai.card ? 'sobram compras' : 'falta saída')}). Confira no PDF o que ficou de fora ou veio a mais.`}
