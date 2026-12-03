@@ -566,11 +566,21 @@
 
   // ======================= IMPORTAR EXTRATO =======================
   G.screens.import = (root) => {
+    const hasKey = !!G.state.settings.geminiKey;
     root.innerHTML = `<header class="topbar"><a href="#more" class="icon-btn">${G.icon('left')}</a><h1>Importar extrato</h1></header>
-      <div class="card"><p>Baixe o extrato no app ou site do seu banco em <b>OFX</b> (o melhor, quase todo banco oferece) ou <b>CSV</b> e escolha o arquivo aqui. O Grana classifica cada linha sozinho e ignora o que já foi lançado.</p>
-        <label class="btn primary big wide-btn">${G.icon('upload', 20)} Escolher arquivo OFX ou CSV<input type="file" accept=".ofx,.csv,.txt,.qfx" hidden id="imp"></label>
-        <p class="muted small">Fatura de <b>cartão</b>: escolha o cartão na próxima tela e o arquivo é <b>conferido</b> contra a fatura (a do banco vale), em vez de lançado por cima. Em PDF ou foto, abra a fatura em Contas e cartões e toque em <b>Conferir fatura</b>.</p></div>
+      <div class="card"><p>Envie o extrato do banco como ele veio: <b>PDF</b> (ou fotos das páginas), <b>OFX</b> ou <b>CSV</b>. O Grana separa cada lançamento, classifica sozinho e ignora o que já foi lançado. Você revisa antes de importar.</p>
+        <div class="scan-actions imp-actions">
+          ${hasKey ? `<label class="btn primary big">${G.icon('file', 20)} Extrato em PDF ou foto<input type="file" accept="application/pdf,image/*" multiple hidden id="impAi"></label>` : ''}
+          <label class="btn ${hasKey ? 'ghost' : 'primary'} big">${G.icon('upload', 20)} Arquivo OFX ou CSV<input type="file" accept=".ofx,.csv,.txt,.qfx" hidden id="imp"></label>
+        </div>
+        ${hasKey ? '<p class="muted small">PDF: a IA lê todas as páginas e confere a soma com o saldo do extrato. Fotos: dá para escolher todas as páginas de uma vez.</p>'
+          : `<div class="engine-note">${G.icon('info', 18)}<span>Para ler extrato em <b>PDF ou foto</b>, ative a IA grátis em <a href="#" id="impKey">Ajustes → Leitura inteligente</a>. OFX e CSV funcionam sem IA.</span></div>`}
+        <p class="muted small">Fatura de <b>cartão</b>: escolha o cartão na próxima tela e o arquivo é <b>conferido</b> contra a fatura (a do banco vale), em vez de lançado por cima.</p></div>
       ${importsHtml()}`;
+    const kk = root.querySelector('#impKey');
+    if (kk) kk.onclick = (e) => { e.preventDefault(); G.go('settings'); setTimeout(() => G.openAiSetup(), 300); };
+    const ai = root.querySelector('#impAi');
+    if (ai) ai.onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) readStatementAi(files); };
     G.$$('[data-delimp]', root).forEach((b) => (b.onclick = async () => {
       const g = importBatches().find((x) => x.id === b.dataset.delimp);
       if (!g || !(await G.confirm('Apagar esta importação?', `Saem os <b>${g.list.length} lançamentos</b> importados em ${G.shortDate(g.day)} na conta ${G.esc(G.acc(g.accountId).name)} (${G.money(g.total, { force: true })}). O que você lançou à mão não é tocado.`, { ok: 'Apagar', danger: true }))) return;
@@ -589,6 +599,96 @@
       reviewImport(rows);
     };
   };
+  // ---------- extrato em PDF ou foto: a IA lê, o Grana confere a soma com o saldo do próprio extrato ----------
+  function statementPrompt() {
+    return `Você lê EXTRATOS BANCÁRIOS (conta corrente, poupança, conta digital) e FATURAS DE CARTÃO DE CRÉDITO do Brasil. Leia o documento (PDF ou fotos das páginas) e devolva SOMENTE um JSON válido.
+Hoje é ${G.today()}.
+
+Formato:
+{
+ "docType": "conta" ou "cartao",
+ "bank": "nome do banco",
+ "openingBalance": saldo no início do período (SALDO ANTERIOR) em reais, ou null,
+ "closingBalance": saldo no fim do período (SALDO FINAL / saldo do último dia) em reais, ou null,
+ "total": só para fatura de cartão: o total a pagar desta fatura em reais, ou null,
+ "items": [ { "date": "AAAA-MM-DD", "desc": "descrição como aparece no extrato", "amount": valor em reais COM SINAL } ]
+}
+Regras:
+- Liste TODOS os lançamentos de TODAS as páginas, na ordem do documento.
+- amount: NEGATIVO para saída (débito, compra, pagamento, Pix enviado, TED/DOC enviado, saque, tarifa, "D", valor com "-"), POSITIVO para entrada (crédito, salário, Pix recebido, depósito, estorno, rendimento, "C").
+- Fatura de cartão: compra, parcela, anuidade, IOF e juros NEGATIVOS; estorno, crédito e pagamento da fatura anterior POSITIVOS.
+- NÃO inclua linhas de saldo (SALDO ANTERIOR, SALDO DO DIA, SALDO FINAL, SALDO DISPONÍVEL, S A L D O), totais, subtotais, resumos, limites, rendimento projetado, lançamentos futuros ou agendados, próximas faturas.
+- Uma linha por lançamento. Se o mesmo valor aparecer duas vezes como dois lançamentos, devolva os dois.
+- Se o documento mostra só dia e mês, deduza o ano pelo período do extrato.
+- desc: sem o número do documento/autenticação, mas mantenha nome da pessoa ou estabelecimento (ex.: "Pix enviado Maria Silva").
+- Valores em número com ponto decimal (12.5), nunca texto. Não invente linhas.
+- CONFIRA antes de responder: saldo anterior + soma dos amounts = saldo final. Se não bater, volte às páginas e procure o que faltou.`;
+  }
+  function statementMissing(found, diff) {
+    const list = found.map((x) => `${x.date} | ${x.desc} | ${(x.amount / 100).toFixed(2)}`).join('\n');
+    return statementPrompt() + `
+
+ATENÇÃO — SEGUNDA LEITURA. Numa primeira leitura destes mesmos arquivos foram encontrados os lançamentos abaixo, mas a soma não fecha com os saldos do documento: faltam R$ ${(diff / 100).toFixed(2)} (positivo = falta entrada, negativo = falta saída).
+Releia TODAS as páginas e devolva no mesmo formato SOMENTE os lançamentos que NÃO estão nesta lista (se houver dois iguais no documento e só um na lista, devolva o outro). Inclua também "explain": uma frase curta em português dizendo o que explica a diferença.
+Lista já encontrada:
+${list}`;
+  }
+  async function readStatementAi(files) {
+    const busy = G.sheet(`<div class="scan-busy"><div class="scan-anim">${G.icon('scan', 46)}<i></i></div>
+      <h3 class="sheet-title" id="isT">Lendo o extrato…</h3><p class="muted" id="isS">Separando cada lançamento de todas as páginas. Leva alguns segundos.</p></div>`);
+    const msg = (t, sub) => { const x = busy.el.querySelector('#isT'), y = busy.el.querySelector('#isS'); if (x) x.textContent = t; if (y) y.textContent = sub; };
+    try {
+      const parts = [];
+      for (const f of files) {
+        if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) parts.push({ mime: 'application/pdf', data: await G.fileToBase64(f) });
+        else parts.push({ mime: 'image/jpeg', data: (await G.shrinkImage(f, 2000)).base64 });
+      }
+      const r = await G.geminiJSON(statementPrompt(), parts);
+      const cents = (v) => (v == null || v === '' ? null : typeof v === 'number' ? Math.round(v * 100) : G.parseMoney(String(v)));
+      const norm = (list) => (list || []).map((x) => ({ date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') ? x.date : null, desc: String(x.desc || 'Lançamento').replace(/\s+/g, ' ').trim(), amount: cents(x.amount) || 0 }))
+        // linha de saldo que escapou não é lançamento
+        .filter((x) => x.date && x.amount && !/^s\s?a\s?l\s?d\s?o\b/i.test(G.norm(x.desc)));
+      const card = r.docType === 'cartao';
+      const items = norm(r.items);
+      const open = cents(r.openingBalance), close = cents(r.closingBalance), total = cents(r.total);
+      // o que ainda falta para a soma fechar com o próprio documento (null = o documento não dá como conferir)
+      const gap = () => {
+        if (!card && open != null && close != null) return close - open - G.sum(items, (x) => x.amount);
+        if (card && total) {
+          const pay = (x) => x.amount > 0 && /pagamento|pgto|pagto|pag\.? fatura/i.test(G.norm(x.desc));
+          return Math.abs(total) - (-G.sum(items.filter((x) => !pay(x)), (x) => x.amount));
+        }
+        return null;
+      };
+      let explain = null, passes = 1;
+      for (let i = 0; i < 2 && gap() != null && Math.abs(gap()) > 100; i++) {
+        msg('Conferindo a leitura…', `A soma das linhas ainda não fecha com o ${card ? 'total da fatura' : 'saldo do extrato'} (faltam ${G.money(gap(), { force: true })}). Relendo para achar o que faltou.`);
+        let r2;
+        try { r2 = await G.geminiJSON(statementMissing(items, gap()), parts); } catch (e) { break; }
+        passes++;
+        if (r2.explain) explain = String(r2.explain);
+        // a releitura às vezes devolve linhas que já estavam na lista: só entra o que é novo
+        const sig = (x) => x.date + '|' + x.amount + '|' + G.norm(x.desc);
+        const seen = new Set(items.map(sig));
+        const more = norm(r2.items).filter((x) => !seen.has(sig(x)));
+        if (!more.length) break;
+        items.push(...more);
+      }
+      busy.close();
+      if (!items.length) throw new Error('Não encontrei lançamentos nesse documento. Confira se é o extrato da conta ou a fatura do cartão.');
+      items.sort((a, b) => a.date.localeCompare(b.date));
+      const rows = items.map((x) => ({ date: x.date, amount: x.amount, desc: x.desc }));
+      if (card && total) rows.total = Math.abs(total);
+      rows.ai = { card, bank: r.bank || '', open, close, gap: gap(), explain, passes };
+      reviewImport(rows);
+    } catch (e) {
+      console.error(e);
+      busy.close();
+      G.sheet(`<div class="center"><div class="big-ic warn">${G.icon('alert', 36)}</div><h3 class="sheet-title">Não consegui ler o extrato</h3><p class="muted">${G.esc(e.message || String(e))}</p>
+        <div class="row-btns"><button class="btn primary" data-close>Fechar</button></div></div>`);
+    }
+  }
+
   // importações já feitas: um lote por conta e momento (as antigas não têm lote — junta o que entrou no mesmo minuto)
   function importBatches() {
     const m = {};
@@ -657,7 +757,18 @@
     return out;
   }
   function reviewImport(rows) {
-    let accountId = (G.activeAccounts()[0] || {}).id;
+    // conta já escolhida (veio de "Importar extrato" numa conta do Início) ou a que combina com o banco lido pela IA
+    const ai = rows.ai, accs = G.activeAccounts();
+    const byBank = ai && ai.bank ? accs.filter((a) => (a.type === 'credit') === ai.card && G.norm(a.name).split(/\s+/).some((w) => w.length >= 3 && G.norm(ai.bank).includes(w))) : [];
+    let accountId = (G.view.importAcc && G.acc(G.view.importAcc) ? G.view.importAcc : null)
+      || (byBank[0] || {}).id || (ai ? (accs.find((a) => (a.type === 'credit') === ai.card) || {}).id : null) || (accs[0] || {}).id;
+    G.view.importAcc = null;
+    const aiLine = !ai ? '' : `<div class="imp-read ${ai.gap != null && Math.abs(ai.gap) > 100 ? 'off' : ''}">${G.icon(ai.gap != null && Math.abs(ai.gap) <= 100 ? 'check' : 'info', 16)}<span>
+      A IA leu <b>${rows.length} lançamentos</b>${ai.bank ? ` do ${G.esc(ai.bank)}` : ''}${ai.passes > 1 ? ` (releu ${ai.passes - 1}x para conferir)` : ''}.
+      ${ai.card ? (rows.total ? ` Total da fatura: <b>${G.money(rows.total)}</b>.` : '')
+        : ai.open != null && ai.close != null ? ` Saldo de ${G.money(ai.open)} para ${G.money(ai.close)}.` : ''}
+      ${ai.gap == null ? ' O documento não mostra saldo para conferir a soma — revise as linhas.' : Math.abs(ai.gap) <= 100 ? ' <b>A soma confere com o documento.</b>' : ` <b>A soma não fecha: diferença de ${G.money(Math.abs(ai.gap))}</b> (${ai.gap > 0 ? (ai.card ? 'faltam compras' : 'falta entrada') : (ai.card ? 'sobram compras' : 'falta saída')}). Confira no PDF o que ficou de fora ou veio a mais.`}
+      ${ai.explain ? `<br><small>A IA diz: ${G.esc(ai.explain)}</small>` : ''}</span></div>`;
     let invert = false;
     const existing = new Set(G.state.tx.map((t) => t.fitid).filter(Boolean));
     // já lançado = mesmo valor e mesmo tipo na mesma conta, até 3 dias de diferença, qualquer nome (quem lança à mão
@@ -679,11 +790,11 @@
     const paint = () => {
       const acc = G.acc(accountId);
       claimed = new Set();
-      el.querySelector('#inv').closest('label').classList.toggle('hidden', acc.type === 'credit');
+      el.querySelector('#inv').closest('label').classList.toggle('hidden', acc.type === 'credit' || !!ai);
       el.querySelector('#iok').textContent = acc.type === 'credit' ? 'Conferir com a fatura' : 'Importar';
       if (acc.type === 'credit') {
         // cartão não se importa por cima: pagamento viraria crédito e o que já foi lançado com outro nome, repetido
-        el.querySelector('#isum').innerHTML = `<div class="info-box">${G.icon('card', 18)}<span><b>Fatura de cartão é conferida, não importada.</b> O Grana compara o arquivo com a fatura do ${G.esc(acc.name)}: lança o que falta, corrige valores, tira o que não está no banco e ignora o pagamento da fatura anterior. Você revisa antes de aplicar.</span></div>`;
+        el.querySelector('#isum').innerHTML = aiLine + `<div class="info-box">${G.icon('card', 18)}<span><b>Fatura de cartão é conferida, não importada.</b> O Grana compara o arquivo com a fatura do ${G.esc(acc.name)}: lança o que falta, corrige valores, tira o que não está no banco e ignora o pagamento da fatura anterior. Você revisa antes de aplicar.</span></div>`;
         el.querySelector('#ilist').innerHTML = '';
         return;
       }
@@ -697,7 +808,7 @@
     };
     const draw = () => {
       const on = prepared.filter((p) => p.on);
-      el.querySelector('#isum').innerHTML = `<p class="muted small">${on.length} para importar · ${prepared.filter((p) => p.dup).length} já existiam (desmarcados) · toque na categoria para trocar.</p>`;
+      el.querySelector('#isum').innerHTML = aiLine + `<p class="muted small">${on.length} para importar · ${prepared.filter((p) => p.dup).length} já existiam (desmarcados) · toque na categoria para trocar.</p>`;
       el.querySelector('#ilist').innerHTML = prepared.map((p, i) => `<div class="item-row ${p.on ? '' : 'off'}"><input type="checkbox" data-on="${i}" ${p.on ? 'checked' : ''}>
         <button class="item-cat" data-cat="${i}">${G.catBadge(G.cat(p.categoryId), 32)}</button>
         <div class="item-main"><span class="tx-title">${G.esc(p.desc)}</span><small>${G.shortDate(p.date)} · ${G.esc(G.cat(p.categoryId).name)}${p.dup ? ' · <b>já lançado?</b>' : ''}</small></div>

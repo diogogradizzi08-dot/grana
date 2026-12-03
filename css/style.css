@@ -721,3 +721,33 @@ button.ccv:active { transform: scale(.985); }
 .aud-total span { font-size: 22px; }
 .aud-read svg { display: inline; vertical-align: -2px; }
 .aud-read b { white-space: normal; font-size: inherit; overflow: visible; }
+/* Início: as contas, uma a uma */
+.home-accs { grid-column: 1 / -1; }
+.ha-label { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 2px 8px; }
+.home-accs .card-head + .ha-label { margin-top: 2px; }
+.ha-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 760px) { .ha-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } }
+.ha-tile { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 11px 12px 11px 14px; border-radius: 14px;
+  background: var(--surface2); overflow: hidden; min-width: 0; transition: transform .12s; }
+.ha-tile::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c); }
+.ha-tile:active { transform: scale(.97); }
+.ha-tile.late { box-shadow: inset 0 0 0 1.5px var(--neg, #D9443B); }
+.ha-top { display: flex; align-items: center; gap: 7px; min-width: 0; width: 100%; }
+.ha-name { font-weight: 700; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ha-val { font-size: 17px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap; }
+.ha-sub { color: var(--muted); font-size: 11.5px; line-height: 1.3; }
+.ha-add { width: 100%; flex-direction: row; align-items: center; justify-content: center; gap: 8px; padding: 16px; font-weight: 700; color: var(--brand); }
+.ha-hint { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; margin-top: 10px; }
+.aa-head { display: flex; align-items: center; gap: 12px; padding: 4px 2px 2px; }
+.aa-name { flex: 1; min-width: 0; display: flex; flex-direction: column; font-weight: 800; font-size: 18px; }
+.aa-name small { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+.aa-head > b { font-size: 19px; font-weight: 800; white-space: nowrap; }
+.aa-quick.three { grid-template-columns: repeat(3, 1fr); }
+.aa-quick button { background: var(--surface2); box-shadow: none; font-size: 12.5px; text-align: center; }
+.aa-more { margin-top: 14px; }
+.imp-actions { margin: 14px 0 6px; }
+.imp-read { display: flex; gap: 9px; align-items: flex-start; padding: 11px 12px; border-radius: 12px; margin: 4px 0 10px; font-size: 13px; line-height: 1.4;
+  background: color-mix(in srgb, var(--pos, #1F9D6B) 12%, transparent); }
+.imp-read.off { background: color-mix(in srgb, var(--warn, #E39B1B) 16%, transparent); }
+.imp-read > svg { flex: none; margin-top: 2px; }
+.imp-actions > :only-child { grid-column: 1 / -1; }

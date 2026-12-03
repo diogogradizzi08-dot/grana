@@ -25,6 +25,8 @@
       <header class="topbar"><div><small class="muted">${G.cap(G.WD[new Date().getDay()])}, ${new Date().getDate()} de ${G.MONTHS[new Date().getMonth()]}</small><h1>${G.esc(hello)}</h1></div>
         <div class="topbar-act"><button class="icon-btn" id="eye" title="Esconder valores">${G.icon(G.state.settings.hideValues ? 'eyeOff' : 'eye')}</button></div></header>
       <div class="home-grid">
+        ${G.accountsStrip()}
+
         <section class="hero card">
           <div class="hero-top"><span>Disponível para despesas</span>${G.icon('wallet', 18)}</div>
           <div class="hero-value">${G.money(balance)}</div>
@@ -87,6 +89,8 @@
     G.$$('[data-q]', root).forEach((b) => (b.onclick = () => (b.dataset.q === 'scan' ? G.openScan() : G.openAdd({ type: b.dataset.q }))));
     G.bindForecast(root, fc);
     G.$$('.pat-row', root).forEach((b) => (b.onclick = () => G.accountDetail(b.dataset.acc)));
+    G.$$('[data-ha]', root).forEach((b) => (b.onclick = () => G.accountActions(b.dataset.ha)));
+    const ha = root.querySelector('#haNew'); if (ha) ha.onclick = () => G.editAccount(null);
     G.$$('[data-leak]', root).forEach((b) => (b.onclick = () => G.openLeak(leaks[b.dataset.leak], key)));
     G.$$('[data-act^="cat:"]', root).forEach((b) => (b.onclick = () => G.openList({ categoryId: b.dataset.act.slice(4) }, key)));
     G.$$('[data-card]', root).forEach((b) => (b.onclick = () => G.openInvoice(b.dataset.card, G.focusInvoiceKey(G.acc(b.dataset.card)))));
@@ -130,6 +134,61 @@
       : `<div class="empty small">${G.icon('calendar', 28)}<p>Nada previsto. Cadastre contas fixas, lance boletos com vencimento ou marque despesas como "a pagar" para ver o seu fluxo de caixa.</p></div>`}
     </section>`;
   };
+  // ---------- as contas, uma a uma, antes de tudo ----------
+  // o saldo de cada conta e a fatura de cada cartão à vista; tocar abre os lançamentos daquela conta
+  const accLine = (a) => {
+    if (a.type === 'credit') {
+      const k = G.focusInvoiceKey(a), inv = G.invoice(a.id, k);
+      const used = -Math.min(0, G.accountBalance(a.id));
+      return { value: inv.status === 'paid' ? inv.total : inv.left || inv.total, neg: false,
+        sub: `fatura ${G.monthName(k, false)} · ${inv.label}`, sub2: a.limit ? `${G.money(Math.max(0, a.limit - used))} livre` : '', late: inv.status === 'late' };
+    }
+    const b = G.accountBalance(a.id, G.today());
+    return { value: b, neg: b < 0, sub: G.isInvest(a) ? 'investimento' : G.ACCOUNT_TYPES[a.type].label, sub2: '' };
+  };
+  G.accountsStrip = () => {
+    const accs = G.activeAccounts();
+    if (!accs.length) return `<section class="card home-accs"><div class="card-head"><h2>${G.icon('wallet', 18)} Minhas contas</h2></div>
+      <button class="ha-tile ha-add" id="haNew">${G.icon('plus', 20)} Cadastrar conta ou cartão</button></section>`;
+    const groups = [['Dia a dia', accs.filter((a) => a.type !== 'credit' && G.isLiquid(a))], ['Cartões', accs.filter((a) => a.type === 'credit')], ['Investimentos e reserva', accs.filter((a) => a.type !== 'credit' && G.isInvest(a))]].filter((g) => g[1].length);
+    const tile = (a) => { const l = accLine(a); return `<button class="ha-tile ${l.late ? 'late' : ''}" data-ha="${a.id}" style="--c:${a.color}">
+        <span class="ha-top">${G.accBadge(a, 26)}<span class="ha-name">${G.esc(a.name)}</span></span>
+        <b class="ha-val ${l.neg ? 'neg' : ''}">${G.money(l.value)}</b>
+        <small class="ha-sub">${G.esc(l.sub)}${l.sub2 ? `<br>${l.sub2}` : ''}</small></button>`; };
+    return `<section class="card home-accs">
+      <div class="card-head"><h2>${G.icon('wallet', 18)} Minhas contas</h2><a href="#accounts" class="link">Gerenciar</a></div>
+      <div class="ha-grid">${groups.map(([, list]) => list.map(tile).join('')).join('')}</div>
+      <small class="ha-hint">${G.icon('info', 13)} Toque numa conta para lançar nela</small>
+    </section>`;
+  };
+  // o que dá para fazer numa conta: lançar já com a conta escolhida, ver o que entrou e saiu
+  G.accountActions = (id) => {
+    const a = G.acc(id), credit = a.type === 'credit', l = accLine(a);
+    const recent = G.state.tx.filter((t) => (t.accountId === id || t.toAccountId === id) && t.date <= G.today())
+      .sort((x, y) => y.date.localeCompare(x.date) || y.createdAt - x.createdAt).slice(0, 4);
+    const acts = credit
+      ? [['expense', 'minus', 'exp', 'Nova compra'], ['invoice', 'card', 'tr', 'Ver fatura'], ['scan', 'scan', 'ai', 'Ler nota']]
+      : [['expense', 'minus', 'exp', 'Despesa'], ['income', 'plus', 'inc', 'Receita'], ['transfer', 'swap', 'tr', G.isInvest(a) ? 'Aporte ou resgate' : 'Transferir'], ['scan', 'scan', 'ai', 'Ler nota']];
+    const s = G.sheet(`<div class="aa-head" style="--c:${a.color}">${G.accBadge(a, 46)}<span class="aa-name">${G.esc(a.name)}<small>${G.esc(l.sub)}${l.sub2 ? ' · ' + l.sub2 : ''}</small></span>
+        <b class="${l.neg ? 'neg' : ''}">${G.money(l.value)}</b></div>
+      <div class="sec-label">Lançar ${credit ? 'neste cartão' : 'nesta conta'}</div>
+      <div class="quick aa-quick ${acts.length === 3 ? 'three' : ''}">${acts.map(([k, ic, cls, label]) => `<button data-aa="${k}"><span class="q-ic ${cls}">${G.icon(ic)}</span>${label}</button>`).join('')}</div>
+      <div class="sec-label row-label"><span>Últimas movimentações</span><button class="link" id="aaAll">Ver todas ${G.icon('right', 14)}</button></div>
+      <div class="card flush flush-list">${recent.map(G.txRow).join('') || '<div class="empty small">Nada lançado ainda nesta conta.</div>'}</div>
+      ${credit ? '' : `<div class="row-btns aa-more"><button class="btn ghost" id="aaAdj">${G.icon('edit', 16)} Corrigir saldo</button><button class="btn ghost" id="aaImp">${G.icon('upload', 16)} Importar extrato</button></div>`}`, { wide: true });
+    const el = s.el, go = (fn) => { s.close(); setTimeout(fn, 220); };
+    G.$$('[data-aa]', el).forEach((b) => (b.onclick = () => {
+      const k = b.dataset.aa;
+      if (k === 'invoice') return go(() => G.openInvoice(id, G.focusInvoiceKey(a)));
+      if (k === 'scan') { G.state.settings.lastAccount = id; G.save(); return go(() => G.openScan()); }
+      go(() => G.openAdd({ type: k, preset: { accountId: id } }));
+    }));
+    el.querySelector('#aaAll').onclick = () => go(() => (credit ? G.openInvoice(id, G.focusInvoiceKey(a)) : G.accountDetail(id)));
+    const adj = el.querySelector('#aaAdj'); if (adj) adj.onclick = () => go(() => G.adjustBalance(a));
+    const imp = el.querySelector('#aaImp'); if (imp) imp.onclick = () => { G.view.importAcc = id; s.close(); G.go('import'); };
+    G.bindTxRows(el);
+  };
+
   // "Dá para pagar?": o disponível de hoje contra tudo o que vence no período
   G.coverageCard = (fc) => {
     if (!fc.expense) return '';
